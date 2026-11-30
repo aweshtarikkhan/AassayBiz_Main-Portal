@@ -267,9 +267,9 @@ export function AddonPurchaseGate({ module }: AddonPurchaseGateProps) {
   };
 
   const title = isTask
-    ? "Task Management Module"
+    ? "Task Management"
     : isExpense
-      ? "HR Expense Claims Module"
+      ? "Expense & Claims"
       : "CRM Sales Team Module";
 
   const subtitle = isTask

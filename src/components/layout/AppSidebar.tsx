@@ -122,7 +122,6 @@ const peopleItems = [
   { title: "Attendance", url: "/attendance", icon: CalendarCheck, addUrl: null },
   { title: "Leaves", url: "/leaves", icon: ClipboardList, addUrl: null },
   { title: "Shifts", url: "/shifts", icon: CalendarCheck, addUrl: null },
-  { title: "Documents", url: "/employee-documents", icon: ScrollText, addUrl: null },
   { title: "Payroll", url: "/payroll", icon: Calculator, addUrl: null },
 ];
 
@@ -397,12 +396,11 @@ export function AppSidebar() {
             const list = [
               { title: "Employees", url: "/employees", icon: UserCog, addUrl: "/employees?add=1" },
               { title: "Attendance", url: "/attendance", icon: CalendarCheck, addUrl: null },
-              { title: "Tasks", url: "/tasks", icon: CheckSquare, addUrl: isTaskEnabled ? "/tasks?add=1" : null },
               { title: "Leaves", url: "/leaves", icon: ClipboardList, addUrl: null },
               { title: "Shifts", url: "/shifts", icon: CalendarCheck, addUrl: null },
-              { title: "Expenses", url: "/employee-expenses", icon: Receipt, addUrl: null },
-              { title: "Documents", url: "/employee-documents", icon: ScrollText, addUrl: null },
               { title: "Payroll", url: "/payroll", icon: Calculator, addUrl: null },
+              { title: "Tasks", url: "/tasks", icon: CheckSquare, addUrl: isTaskEnabled ? "/tasks?add=1" : null },
+              { title: "Expenses", url: "/employee-expenses", icon: Receipt, addUrl: null },
             ];
             baseItems = list;
           } else if (g.key === "crm") {
