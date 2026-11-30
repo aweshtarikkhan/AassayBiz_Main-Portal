@@ -34,6 +34,7 @@ import { useSubscription } from "@/hooks/use-subscription";
 import { hasUnlimitedLeads, CRM_BASE_PORTAL_USERS_LIMIT, CRM_ADDITIONAL_USER_COST_PER_MONTH } from "@/lib/subscription";
 import { usePlatformPricing } from "@/lib/platform-pricing";
 import { PlanSelectorModal } from "@/components/shared/PlanSelectorModal";
+import { AddonPurchaseGate } from "@/components/shared/AddonPurchaseGate";
 import {
   Table,
   TableBody,
@@ -177,13 +178,11 @@ export default function CRMTeamPage() {
   const [copiedField, setCopiedField] = useState<string | null>(null);
 
   // CRM Portal Access Quota & Upgrade Limit States
-  const globalCrmLimit = useFeatureStore((s) => s.crmPortalLimit) || CRM_BASE_PORTAL_USERS_LIMIT;
+  const globalCrmLimit = useFeatureStore((s) => s.crmPortalLimit) ?? 0;
   const [crmPortalLimit, setCrmPortalLimit] = useState<number>(globalCrmLimit);
 
   useEffect(() => {
-    if (globalCrmLimit && globalCrmLimit > crmPortalLimit) {
-      setCrmPortalLimit(globalCrmLimit);
-    }
+    setCrmPortalLimit(globalCrmLimit);
   }, [globalCrmLimit]);
   const [limitModalOpen, setLimitModalOpen] = useState(false);
   const [isPlanModalOpen, setIsPlanModalOpen] = useState(false);
@@ -631,6 +630,10 @@ export default function CRMTeamPage() {
           (t.role && t.role.toLowerCase().includes(search.toLowerCase()))
       );
   }, [team, activeFilterTab, search]);
+
+  if (!loading && crmPortalLimit === 0) {
+    return <AddonPurchaseGate module="crm-team" />;
+  }
 
   return (
     <div className="flex-1 flex flex-col h-full bg-slate-50/50 dark:bg-slate-900/50">

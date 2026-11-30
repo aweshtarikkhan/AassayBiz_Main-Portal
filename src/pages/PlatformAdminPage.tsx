@@ -641,21 +641,21 @@ export default function PlatformAdminPage() {
 
               const adminTaskDisabled = o.invoice_preferences?.task_management_enabled === false || oSubs.some((s: any) => s.manual_override_features?.task_management_enabled === false);
               const adminTaskEnabled = o.invoice_preferences?.task_management_enabled === true || oSubs.some((s: any) => s.manual_override_features?.task_management_enabled === true);
-              const taskEnabled = !adminTaskDisabled && (adminTaskEnabled || isSuite);
               const taskLimit = Number(o.invoice_preferences?.task_employee_limit) ||
                 Math.max(
-                  10,
+                  0,
                   ...oSubs.map((s: any) => Number(s.manual_override_features?.task_employee_limit) || 0)
                 );
+              const taskEnabled = !adminTaskDisabled && adminTaskEnabled && taskLimit > 0;
 
               const adminExpenseDisabled = o.invoice_preferences?.expense_management_enabled === false || oSubs.some((s: any) => s.manual_override_features?.expense_management_enabled === false);
               const adminExpenseEnabled = o.invoice_preferences?.expense_management_enabled === true || oSubs.some((s: any) => s.manual_override_features?.expense_management_enabled === true);
-              const expenseEnabled = !adminExpenseDisabled && (adminExpenseEnabled || isSuite);
               const expenseLimit = Number(o.invoice_preferences?.expense_employee_limit) ||
                 Math.max(
-                  10,
+                  0,
                   ...oSubs.map((s: any) => Number(s.manual_override_features?.expense_employee_limit) || 0)
                 );
+              const expenseEnabled = !adminExpenseDisabled && adminExpenseEnabled && expenseLimit > 0;
 
               const attendanceEnabled = o.invoice_preferences?.attendance_portal_enabled !== false && oSubs.every((s: any) => s.manual_override_features?.attendance_enabled !== false);
 
@@ -1376,9 +1376,9 @@ export default function PlatformAdminPage() {
     setQuotaCrmLimit(initialCrmEnabled ? (prefs.crm_team_limit || limits?.crm_team_limit || 2) : 0);
     setQuotaPlatUserLimit(prefs.platform_user_limit || limits?.platform_user_limit || defaultPlat);
     setQuotaTaskEnabled(prefs.task_management_enabled !== undefined ? Boolean(prefs.task_management_enabled) : (limits?.task_management_enabled ?? false));
-    setQuotaTaskLimit(prefs.task_employee_limit || limits?.task_employee_limit || 10);
+    setQuotaTaskLimit(prefs.task_employee_limit ?? limits?.task_employee_limit ?? 0);
     setQuotaExpenseEnabled(prefs.expense_management_enabled !== undefined ? Boolean(prefs.expense_management_enabled) : (limits?.expense_management_enabled ?? false));
-    setQuotaExpenseLimit(prefs.expense_employee_limit || limits?.expense_employee_limit || 10);
+    setQuotaExpenseLimit(prefs.expense_employee_limit ?? limits?.expense_employee_limit ?? 0);
     setIsQuotaModalOpen(true);
   };
 

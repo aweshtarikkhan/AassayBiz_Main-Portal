@@ -12,6 +12,9 @@ export function useSubscription() {
     trialEndsAt,
     currentPeriodEnd,
     platformFeatures,
+    isAccountReadOnly,
+    isPaidPlanExpired,
+    daysSinceExpiry,
   } = useFeatureStore();
 
   const trialDaysLeft = trialEndsAt
@@ -56,6 +59,9 @@ export function useSubscription() {
     itemLimit,
     currentPeriodEnd,
     platformFeatures,
+    isAccountReadOnly,
+    isPaidPlanExpired,
+    daysSinceExpiry,
     isFeatureInPlan,
     getPlanForFeature,
     hrmsExtraEmployeeCost,

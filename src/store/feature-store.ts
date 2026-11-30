@@ -243,6 +243,14 @@ interface FeatureState {
   taskEmployeeLimit: number;
   expenseManagementEnabled: boolean;
   expenseEmployeeLimit: number;
+  isAccountReadOnly: boolean;
+  isPaidPlanExpired: boolean;
+  daysSinceExpiry: number;
+  setReadOnlyState: (data: {
+    isAccountReadOnly: boolean;
+    isPaidPlanExpired: boolean;
+    daysSinceExpiry: number;
+  }) => void;
   setModuleAccess: (data: {
     taskManagementEnabled?: boolean;
     taskEmployeeLimit?: number;
@@ -329,7 +337,7 @@ export const useFeatureStore = create<FeatureState>((set, get) => ({
   subscriptionStatus: null,
   employeeLimit: null,
   platformEmployeeLimit: null,
-  crmPortalLimit: 2,
+  crmPortalLimit: 0,
   employeeCount: 0,
   platformEmployeeCount: 0,
   invoiceLimit: null,
@@ -338,9 +346,18 @@ export const useFeatureStore = create<FeatureState>((set, get) => ({
   trialEndsAt: null,
   currentPeriodEnd: null,
   taskManagementEnabled: false,
-  taskEmployeeLimit: 10,
+  taskEmployeeLimit: 0,
   expenseManagementEnabled: false,
-  expenseEmployeeLimit: 10,
+  expenseEmployeeLimit: 0,
+  isAccountReadOnly: false,
+  isPaidPlanExpired: false,
+  daysSinceExpiry: 0,
+  setReadOnlyState: (data) => {
+    if (typeof window !== "undefined") {
+      (window as any).__ASSAY_READ_ONLY_LOCKED__ = Boolean(data.isAccountReadOnly);
+    }
+    set((state) => ({ ...state, ...data }));
+  },
   setModuleAccess: (data) => set((state) => ({ ...state, ...data })),
 
   setSubscriptionMeta: (meta) => {
@@ -356,7 +373,7 @@ export const useFeatureStore = create<FeatureState>((set, get) => ({
       platformEmployeeLimit: meta.platform_employee_limit || null,
       employeeCount: meta.employee_count,
       platformEmployeeCount: meta.platform_employee_count || 0,
-      crmPortalLimit: meta.crm_portal_limit || 2,
+      crmPortalLimit: meta.crm_portal_limit ?? 0,
       invoiceLimit: meta.invoice_limit || null,
       clientLimit: meta.client_limit || null,
       itemLimit: meta.item_limit || null,

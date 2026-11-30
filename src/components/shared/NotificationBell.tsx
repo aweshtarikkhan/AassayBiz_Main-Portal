@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { useAppStore } from "@/store/app-store";
+import { useFeatureStore } from "@/store/feature-store";
 import { useAuth } from "@/lib/auth";
 import { supabase } from "@/integrations/supabase/client";
 import { formatDistanceToNow } from "date-fns";
@@ -152,6 +153,23 @@ export function NotificationBell() {
 
       // Sort by newest first
       items.sort((a, b) => new Date(b.time).getTime() - new Date(a.time).getTime());
+
+      // Pinned Payment Due Alert if paid plan has expired
+      const { isPaidPlanExpired, isAccountReadOnly, daysSinceExpiry } = useFeatureStore.getState();
+      if (isPaidPlanExpired) {
+        const graceLeft = Math.max(1, 7 - (daysSinceExpiry || 0));
+        items.unshift({
+          id: "pinned-payment-due",
+          source: "notification",
+          title: isAccountReadOnly ? "Account Suspended: Payment Due" : "Daily Reminder: Payment Due",
+          message: isAccountReadOnly
+            ? `Your plan expired ${daysSinceExpiry} days ago. All services are in Read-Only mode. Click to renew.`
+            : `Your plan expired ${daysSinceExpiry === 0 ? "today" : `${daysSinceExpiry} day(s) ago`}. Renew within ${graceLeft} day(s) to avoid full service suspension.`,
+          time: new Date().toISOString(),
+          route: "OPEN_PLAN_MODAL",
+        });
+      }
+
       setNotifications(items);
     } catch (err) {
       console.error("Failed to load notifications:", err);
@@ -201,7 +219,11 @@ export function NotificationBell() {
 
     // 3. Close popover and navigate to target feature
     setOpen(false);
-    navigate(item.route);
+    if (item.route === "OPEN_PLAN_MODAL") {
+      window.dispatchEvent(new CustomEvent("open-plan-modal"));
+    } else {
+      navigate(item.route);
+    }
   };
 
   const handleClearAll = async () => {

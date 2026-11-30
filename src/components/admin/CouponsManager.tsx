@@ -22,6 +22,7 @@ export function CouponsManager() {
     discount_type: "percentage",
     discount_value: "",
     max_uses: "",
+    applicable_cycle: "all",
   });
 
   useEffect(() => {
@@ -73,7 +74,7 @@ export function CouponsManager() {
       discount_value: calculatedValue,
       max_uses: newCoupon.max_uses ? parseInt(newCoupon.max_uses) : null,
       applicable_plans: ["all"],
-      applicable_cycles: ["all"],
+      applicable_cycles: [newCoupon.applicable_cycle || "all"],
       is_active: true
     });
 
@@ -83,7 +84,7 @@ export function CouponsManager() {
       toast({ title: "Error Creating Coupon", description: error.message, variant: "destructive" });
     } else {
       toast({ title: "Coupon Created! 🎟️", description: `Promo code ${trimmedCode} is now active.` });
-      setNewCoupon({ code: "", description: "", discount_type: "percentage", discount_value: "", max_uses: "" });
+      setNewCoupon({ code: "", description: "", discount_type: "percentage", discount_value: "", max_uses: "", applicable_cycle: "all" });
       loadCoupons();
     }
   };
@@ -210,6 +211,26 @@ export function CouponsManager() {
               </div>
             </div>
 
+            {/* Applicable Plan Cycle */}
+            <div className="space-y-1.5">
+              <Label className="text-xs font-bold text-slate-700 uppercase tracking-wider">
+                Applicable Plan Cycle
+              </Label>
+              <Select
+                value={newCoupon.applicable_cycle}
+                onValueChange={v => setNewCoupon({ ...newCoupon, applicable_cycle: v })}
+              >
+                <SelectTrigger className="bg-white border-slate-300 text-slate-900 font-semibold h-10">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent className="bg-white z-50">
+                  <SelectItem value="all" className="font-medium">All Plans (Monthly &amp; Yearly)</SelectItem>
+                  <SelectItem value="monthly" className="font-medium">Monthly Plans Only</SelectItem>
+                  <SelectItem value="yearly" className="font-medium">Yearly Plans Only</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
             {/* Max Usage Limit */}
             <div className="space-y-1.5">
               <Label className="text-xs font-bold text-slate-700 uppercase tracking-wider">
@@ -273,6 +294,7 @@ export function CouponsManager() {
                 <tr className="border-b border-slate-100 bg-slate-50/50 text-left text-slate-600 text-xs font-bold uppercase tracking-wider">
                   <th className="py-3 px-4">Code</th>
                   <th className="py-3 px-4">Discount</th>
+                  <th className="py-3 px-4">Plan Cycle</th>
                   <th className="py-3 px-4">Usage</th>
                   <th className="py-3 px-4">Status</th>
                   <th className="py-3 px-4 text-right">Actions</th>
@@ -307,6 +329,18 @@ export function CouponsManager() {
                         >
                           {discountLabel}
                         </Badge>
+                      </td>
+                      <td className="py-3 px-4">
+                        {(() => {
+                          const cycles: string[] = Array.isArray(coupon.applicable_cycles) ? coupon.applicable_cycles : ["all"];
+                          if (cycles.includes("monthly") && !cycles.includes("all") && !cycles.includes("yearly")) {
+                            return <Badge variant="outline" className="bg-blue-50 text-blue-700 border-blue-200 text-xs font-semibold">Monthly Only</Badge>;
+                          }
+                          if (cycles.includes("yearly") && !cycles.includes("all") && !cycles.includes("monthly")) {
+                            return <Badge variant="outline" className="bg-amber-50 text-amber-700 border-amber-200 text-xs font-semibold">Yearly Only</Badge>;
+                          }
+                          return <Badge variant="outline" className="bg-slate-100 text-slate-700 border-slate-200 text-xs font-medium">Monthly &amp; Yearly</Badge>;
+                        })()}
                       </td>
                       <td className="py-3 px-4 text-slate-600 font-medium text-xs">
                         <span className="font-bold text-slate-900">{coupon.used_count}</span>
@@ -367,7 +401,7 @@ export function CouponsManager() {
                 })}
                 {coupons.length === 0 && (
                   <tr>
-                    <td colSpan={5} className="py-8 text-center text-slate-400 text-xs font-medium">
+                    <td colSpan={6} className="py-8 text-center text-slate-400 text-xs font-medium">
                       No promo codes created yet. Use the form above to generate one.
                     </td>
                   </tr>

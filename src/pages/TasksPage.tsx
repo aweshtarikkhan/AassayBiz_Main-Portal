@@ -1,6 +1,9 @@
 import { useEffect, useState, useMemo } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAppStore } from "@/store/app-store";
+import { useFeatureStore } from "@/store/feature-store";
+import { AddonPurchaseGate } from "@/components/shared/AddonPurchaseGate";
+import { resolveOrgModuleAccess } from "@/lib/subscription";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -100,8 +103,11 @@ export const PRIORITY_CONFIG: Record<string, { label: string; color: string; bad
 
 export default function TasksPage() {
   const org = useAppStore((s) => s.organization);
+  const featureStore = useFeatureStore();
   const user = useAppStore((s) => s.currentUserId);
   const { toast } = useToast();
+
+  const { isTaskEnabled: isTaskModuleEnabled } = resolveOrgModuleAccess(org, featureStore);
 
   const [tasks, setTasks] = useState<EmployeeTask[]>([]);
   const [statuses, setStatuses] = useState<TaskStatus[]>([]);
@@ -781,6 +787,10 @@ export default function TasksPage() {
 
     return { total, pending, inProgress, onHold, done, overdue };
   }, [tasks]);
+
+  if (!isTaskModuleEnabled) {
+    return <AddonPurchaseGate module="task" />;
+  }
 
   return (
     <div className="space-y-6">

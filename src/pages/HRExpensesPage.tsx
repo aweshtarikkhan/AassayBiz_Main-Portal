@@ -1,6 +1,9 @@
 import React, { useEffect, useState, useMemo } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAppStore } from "@/store/app-store";
+import { useFeatureStore } from "@/store/feature-store";
+import { AddonPurchaseGate } from "@/components/shared/AddonPurchaseGate";
+import { resolveOrgModuleAccess } from "@/lib/subscription";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -110,6 +113,7 @@ export interface VehicleRate {
 
 export default function HRExpensesPage() {
   const org = useAppStore((s) => s.organization);
+  const featureStore = useFeatureStore();
   const currentOrg = org || (() => {
     try {
       const raw = localStorage.getItem("app-storage");
@@ -118,6 +122,8 @@ export default function HRExpensesPage() {
     return null;
   })();
   const { toast } = useToast();
+
+  const { isExpenseEnabled: isExpenseModuleEnabled } = resolveOrgModuleAccess(currentOrg, featureStore);
 
   const [activeTab, setActiveTab] = useState("pending");
   const [loading, setLoading] = useState(true);
@@ -1038,6 +1044,10 @@ export default function HRExpensesPage() {
         return <Badge variant="outline" className="bg-indigo-50/70 text-indigo-700 border-indigo-200 font-medium">{status}</Badge>;
     }
   };
+
+  if (!isExpenseModuleEnabled) {
+    return <AddonPurchaseGate module="expense" />;
+  }
 
   return (
     <div className="p-6 max-w-7xl mx-auto space-y-6">

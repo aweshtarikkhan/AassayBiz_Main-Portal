@@ -72,6 +72,11 @@ export interface CheckoutPayload {
   isAddonOnlyPurchase?: boolean;
   addonBillingMonths?: number;
   syncedPeriodEnd?: string | null;
+  allowBillingCycleSwitch?: boolean;
+  basePlanMonthlyRupees?: number;
+  basePlanYearlyRupees?: number;
+  addonMonthlyRateRupees?: number;
+  addonSlotCount?: number;
 }
 
 const safeStr = (val: any): string => {
@@ -385,6 +390,31 @@ export default function CheckoutPage() {
     toast({ title: "Coupon Removed", description: "Standard pricing restored." });
   };
 
+  // Re-validate applied promo code if user switches billing cycle on CheckoutPage
+  useEffect(() => {
+    const trimmed = promoCodeInput.trim().toUpperCase();
+    if (!appliedCoupon || !trimmed || !checkoutData?.billingCycle) return;
+    let active = true;
+    supabase
+      .rpc("validate_coupon", {
+        p_code: trimmed,
+        p_billing_cycle: checkoutData.billingCycle,
+      })
+      .then(({ data }) => {
+        if (!active) return;
+        if (!data?.valid) {
+          setAppliedCoupon(null);
+          setPromoSuccess(null);
+          const msg = data?.error || `Promo code is not applicable to ${checkoutData.billingCycle} billing`;
+          setPromoError(msg);
+          toast({ title: "Promo Code Removed", description: msg, variant: "destructive" });
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [checkoutData?.billingCycle]);
+
   // Validation
   const isGstinValid = !cleanGstin || /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/i.test(cleanGstin);
   const isPhoneValid = cleanPhone.replace(/\D/g, "").length >= 10;
@@ -561,6 +591,14 @@ export default function CheckoutPage() {
                   ...((checkoutData.taskEmployeesToAdd || 0) > 0 ? { taskManagementEnabled: true, taskEmployeeLimit: updatedPrefs.task_employee_limit } : {}),
                   ...((checkoutData.expenseEmployeesToAdd || 0) > 0 ? { expenseManagementEnabled: true, expenseEmployeeLimit: updatedPrefs.expense_employee_limit } : {})
                 });
+
+                const currOrg = useAppStore.getState().organization;
+                if (currOrg && currOrg.id === orgId) {
+                  useAppStore.getState().setOrganization({
+                    ...currOrg,
+                    invoice_preferences: updatedPrefs,
+                  });
+                }
               } catch (prefErr) {
                 console.warn("Invoice preferences add-on update notice:", prefErr);
               }
@@ -1220,6 +1258,71 @@ export default function CheckoutPage() {
                         : "1 Month"}
                     </Badge>
                   </div>
+
+                  {checkoutData.allowBillingCycleSwitch && (
+                    <div className="grid grid-cols-2 gap-1.5 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (checkoutData.billingCycle === "yearly") return;
+                          const months = 12;
+                          const base = checkoutData.basePlanYearlyRupees || 0;
+                          const addon = (checkoutData.addonSlotCount || 0) * (checkoutData.addonMonthlyRateRupees || 0) * months;
+                          const sub = base + addon;
+                          const gst = Math.round(sub * 0.18);
+                          const final = sub + gst;
+                          const updated = {
+                            ...checkoutData,
+                            billingCycle: "yearly" as const,
+                            addonBillingMonths: months,
+                            subtotalRupees: sub,
+                            gstRupees: gst,
+                            finalAmountRupees: final,
+                            finalAmountPaise: Math.round(final * 100),
+                          };
+                          setCheckoutData(updated);
+                          sessionStorage.setItem("assay_checkout_payload", JSON.stringify(updated));
+                        }}
+                        className={`py-1.5 px-2.5 rounded-lg text-[11px] font-bold border transition-all ${
+                          checkoutData.billingCycle === "yearly"
+                            ? "bg-indigo-600 text-white border-indigo-600 shadow-xs"
+                            : "bg-white text-slate-700 border-indigo-200 hover:bg-indigo-50"
+                        }`}
+                      >
+                        Yearly (12 Months)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (checkoutData.billingCycle === "monthly") return;
+                          const months = 1;
+                          const base = checkoutData.basePlanMonthlyRupees || 0;
+                          const addon = (checkoutData.addonSlotCount || 0) * (checkoutData.addonMonthlyRateRupees || 0) * months;
+                          const sub = base + addon;
+                          const gst = Math.round(sub * 0.18);
+                          const final = sub + gst;
+                          const updated = {
+                            ...checkoutData,
+                            billingCycle: "monthly" as const,
+                            addonBillingMonths: months,
+                            subtotalRupees: sub,
+                            gstRupees: gst,
+                            finalAmountRupees: final,
+                            finalAmountPaise: Math.round(final * 100),
+                          };
+                          setCheckoutData(updated);
+                          sessionStorage.setItem("assay_checkout_payload", JSON.stringify(updated));
+                        }}
+                        className={`py-1.5 px-2.5 rounded-lg text-[11px] font-bold border transition-all ${
+                          checkoutData.billingCycle === "monthly"
+                            ? "bg-indigo-600 text-white border-indigo-600 shadow-xs"
+                            : "bg-white text-slate-700 border-indigo-200 hover:bg-indigo-50"
+                        }`}
+                      >
+                        Monthly (1 Month)
+                      </button>
+                    </div>
+                  )}
                   
                   <div className="grid grid-cols-2 gap-2 pt-1 border-t border-indigo-200/60 text-[11px]">
                     <div>

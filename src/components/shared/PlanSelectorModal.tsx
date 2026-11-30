@@ -90,6 +90,9 @@ export function PlanSelectorModal({
   
   // Active subscription details for the current organization
   const [activePlanNames, setActivePlanNames] = useState<string[]>([]);
+  const [expiredPlanNames, setExpiredPlanNames] = useState<string[]>([]);
+  const [actualEmployeeCount, setActualEmployeeCount] = useState<number>(0);
+  const [minRequiredExtraEmployees, setMinRequiredExtraEmployees] = useState<number>(0);
   const [activeEmployeeLimit, setActiveEmployeeLimit] = useState<number>(5);
   const [activePeriodEnd, setActivePeriodEnd] = useState<string | null>(null);
   const [activeBillingCycle, setActiveBillingCycle] = useState<"monthly" | "yearly" | null>(null);
@@ -220,28 +223,61 @@ export function PlanSelectorModal({
           : null;
 
       if (orgId) {
-        const { data: directSubs } = await supabase
-          .from("subscriptions")
-          .select("billing_cycle, current_period_start, current_period_end, employee_count, manual_override_features, plan_id, plans(name)")
-          .eq("org_id", orgId)
-          .eq("status", "active");
+        const [{ data: directSubs }, { data: orgRow }, { count: staffCount }] = await Promise.all([
+          supabase
+            .from("subscriptions")
+            .select("status, billing_cycle, current_period_start, current_period_end, employee_count, manual_override_features, plan_id, plans(name)")
+            .eq("org_id", orgId)
+            .order("created_at", { ascending: false }),
+          supabase
+            .from("organizations")
+            .select("subscription_plan, subscription_interval, subscription_end_date")
+            .eq("id", orgId)
+            .maybeSingle(),
+          supabase
+            .from("employees")
+            .select("id", { count: "exact", head: true })
+            .eq("org_id", orgId)
+            .eq("is_active", true),
+        ]);
+
+        const currentStaff = staffCount || 0;
+        setActualEmployeeCount(currentStaff);
 
         const activePaidSubs = (directSubs || []).filter((s: any) => {
           const planObj = finalPlans.find(p => p.id === s.plan_id);
           const pName = normalizePlanKey(s.plans?.name || planObj?.name || "");
+          const isActiveStatus = ["active", "trial", "courtesy"].includes(s.status);
           const notExpired = !s.current_period_end || new Date(s.current_period_end).getTime() > Date.now();
-          return (pName !== "free" || (fetchedActivePlans.some(p => p !== "free") && s.billing_cycle === "yearly")) && notExpired;
+          return isActiveStatus && pName !== "free" && notExpired;
         });
 
         const maxActiveCount = Math.max(
           0,
-          ...(directSubs || []).map((s: any) => Number(s.employee_count || s.manual_override_features?.employee_limit) || 0)
+          ...activePaidSubs.map((s: any) => Number(s.employee_count || s.manual_override_features?.employee_limit) || 0)
         );
-        if ((fetchedActivePlans.includes("suite") || fetchedActivePlans.includes("hr")) && maxActiveCount > empLimit) {
-          empLimit = maxActiveCount;
-        }
 
-        if (activePaidSubs.length > 0) {
+        const orgEndExpired = Boolean(
+          orgRow?.subscription_end_date && new Date(orgRow.subscription_end_date).getTime() < Date.now()
+        );
+
+        if (activePaidSubs.length > 0 && !orgEndExpired) {
+          // Truly active paid subscriptions
+          const activeNames = Array.from(
+            new Set(
+              activePaidSubs
+                .map((s: any) => normalizePlanKey(s.plans?.name || finalPlans.find(p => p.id === s.plan_id)?.name || ""))
+                .filter((n: string) => n && n !== "free")
+            )
+          );
+          if (activeNames.length > 0) {
+            fetchedActivePlans = activeNames;
+          }
+
+          if (fetchedActivePlans.includes("suite") || fetchedActivePlans.includes("hr")) {
+            empLimit = Math.max(10, maxActiveCount);
+          }
+
           const validEndDates = activePaidSubs
             .map((s: any) => s.current_period_end)
             .filter(Boolean)
@@ -252,15 +288,86 @@ export function PlanSelectorModal({
           resolvedBillingCycle = activePaidSubs.some((s: any) => s.billing_cycle === "yearly")
             ? "yearly"
             : "monthly";
-        }
-      }
 
-      setActivePlanNames(fetchedActivePlans);
-      setActiveEmployeeLimit(empLimit);
-      setActivePeriodEnd(fetchedActivePlans.some(p => p !== "free") ? resolvedPeriodEnd : null);
-      setActiveBillingCycle(fetchedActivePlans.some(p => p !== "free") ? resolvedBillingCycle : null);
-      setExtraEmployeesToAdd(0);
-      setSelectedPlanIds([]);
+          setExpiredPlanNames([]);
+          setMinRequiredExtraEmployees(0);
+          setActivePlanNames(fetchedActivePlans);
+          setActiveEmployeeLimit(empLimit);
+          setActivePeriodEnd(fetchedActivePlans.some(p => p !== "free") ? resolvedPeriodEnd : null);
+          setActiveBillingCycle(fetchedActivePlans.some(p => p !== "free") ? resolvedBillingCycle : null);
+          setExtraEmployeesToAdd(0);
+          setSelectedPlanIds([]);
+        } else {
+          // Check if a previous paid plan has EXPIRED
+          const expiredPaidSubs = (directSubs || []).filter((s: any) => {
+            const planObj = finalPlans.find(p => p.id === s.plan_id);
+            const pName = normalizePlanKey(s.plans?.name || planObj?.name || "");
+            return pName !== "free";
+          });
+
+          const expPlanKeys = new Set<string>();
+          expiredPaidSubs.forEach((s: any) => {
+            const k = normalizePlanKey(s.plans?.name || finalPlans.find(p => p.id === s.plan_id)?.name || "");
+            if (k && k !== "free") expPlanKeys.add(k);
+          });
+          if (orgRow?.subscription_plan) {
+            String(orgRow.subscription_plan)
+              .split("+")
+              .map((p: string) => normalizePlanKey(p))
+              .filter((p: string) => p && p !== "free")
+              .forEach((p: string) => expPlanKeys.add(p));
+          }
+          if (subData?.plan_name) {
+            String(subData.plan_name)
+              .split("+")
+              .map((p: string) => normalizePlanKey(p))
+              .filter((p: string) => p && p !== "free")
+              .forEach((p: string) => expPlanKeys.add(p));
+          }
+
+          const expiredList = Array.from(expPlanKeys);
+          const isExpiredOrg =
+            orgEndExpired ||
+            expiredPaidSubs.some((s: any) => s.status === "expired" || (s.current_period_end && new Date(s.current_period_end).getTime() < Date.now()));
+
+          if (isExpiredOrg && expiredList.length > 0) {
+            // Plan is EXPIRED -> NOT active! Pre-select for renewal + auto-add extra employees if > 10
+            setActivePlanNames(["free"]);
+            setExpiredPlanNames(expiredList);
+            setActivePeriodEnd(null);
+            setActiveBillingCycle(null);
+            setActiveEmployeeLimit(Math.max(3, currentStaff));
+
+            const preselectIds = expiredList
+              .map((k) => finalPlans.find((p) => normalizePlanKey(p.name) === k)?.id)
+              .filter(Boolean) as string[];
+            setSelectedPlanIds(preselectIds);
+
+            const renewingHrOrSuite = expiredList.includes("hr") || expiredList.includes("suite");
+            const minExtra = renewingHrOrSuite ? Math.max(0, currentStaff - 10) : 0;
+            setMinRequiredExtraEmployees(minExtra);
+            setExtraEmployeesToAdd(minExtra);
+          } else {
+            setExpiredPlanNames([]);
+            setMinRequiredExtraEmployees(0);
+            setActivePlanNames(fetchedActivePlans);
+            setActiveEmployeeLimit(empLimit);
+            setActivePeriodEnd(fetchedActivePlans.some(p => p !== "free") ? resolvedPeriodEnd : null);
+            setActiveBillingCycle(fetchedActivePlans.some(p => p !== "free") ? resolvedBillingCycle : null);
+            setExtraEmployeesToAdd(0);
+            setSelectedPlanIds([]);
+          }
+        }
+      } else {
+        setExpiredPlanNames([]);
+        setMinRequiredExtraEmployees(0);
+        setActivePlanNames(fetchedActivePlans);
+        setActiveEmployeeLimit(empLimit);
+        setActivePeriodEnd(null);
+        setActiveBillingCycle(null);
+        setExtraEmployeesToAdd(0);
+        setSelectedPlanIds([]);
+      }
 
     } catch (error) {
       console.error("Failed to load plans:", error);
@@ -418,6 +525,31 @@ export function PlanSelectorModal({
     setCouponLoading(false);
   };
 
+  // Re-validate applied promo code if user switches between Monthly and Yearly
+  useEffect(() => {
+    const trimmed = promoCode.trim().toUpperCase();
+    if (!validCoupon || !trimmed) return;
+    let active = true;
+    supabase
+      .rpc("validate_coupon", {
+        p_code: trimmed,
+        p_billing_cycle: billingCycle,
+      })
+      .then(({ data }) => {
+        if (!active) return;
+        if (!data?.valid) {
+          setValidCoupon(null);
+          setPromoSuccess(null);
+          const msg = data?.error || `Promo code is not applicable to ${billingCycle} billing`;
+          setPromoError(msg);
+          toast({ title: "Promo Code Removed", description: msg, variant: "destructive" });
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [billingCycle]);
+
   // Final set of newly selected plans (moved up so add-on proration knows if new plan is selected)
   const finalSelectedPlanIds = new Set<string>(selectedPlanIds);
   const hasNewlySelectedSuite = Array.from(finalSelectedPlanIds).some(id => plans.find(p => p.id === id)?.name === "suite");
@@ -468,7 +600,8 @@ export function PlanSelectorModal({
   };
 
   const handleSaveAddons = (newValues: PlanAddonsValues) => {
-    setExtraEmployeesToAdd(newValues.extraEmployees);
+    const enforcedExtra = Math.max(minRequiredExtraEmployees, newValues.extraEmployees);
+    setExtraEmployeesToAdd(enforcedExtra);
     setExtraCrmMembersToAdd(newValues.extraCrmMembers);
     setTaskEmployeesToAdd(newValues.taskEmployees);
     setExpenseEmployeesToAdd(newValues.expenseEmployees);
@@ -557,13 +690,27 @@ export function PlanSelectorModal({
 
     setSelectedPlanIds(prev => {
       const isSelecting = !prev.includes(planId);
-      if (isSelecting) {
-        const freePlan = plans.find(p => p.name === "free");
-        const newSet = prev.filter(id => id !== freePlan?.id);
-        return [...newSet, planId];
-      } else {
-        return prev.filter(id => id !== planId);
+      const next = isSelecting
+        ? [...prev.filter(id => id !== plans.find(p => p.name === "free")?.id), planId]
+        : prev.filter(id => id !== planId);
+
+      const nextHasHrOrSuite =
+        isHrActive ||
+        isSuiteActive ||
+        next.some(id => {
+          const k = normalizePlanKey(plans.find(p => p.id === id)?.name || "");
+          return k === "hr" || k === "suite";
+        });
+
+      if (nextHasHrOrSuite && actualEmployeeCount > 10) {
+        const minExtra = actualEmployeeCount - 10;
+        setMinRequiredExtraEmployees(minExtra);
+        setExtraEmployeesToAdd(cur => Math.max(cur, minExtra));
+      } else if (!nextHasHrOrSuite) {
+        setMinRequiredExtraEmployees(0);
       }
+
+      return next;
     });
   };
 
@@ -1494,6 +1641,12 @@ let planDisplay = targetPlanNames.map((p) => {
                               <Check className="h-3 w-3" /> Active Subscription
                             </Badge>
                           </div>
+                        ) : expiredPlanNames.includes("hr") ? (
+                          <div className="absolute -top-3 left-1/2 -translate-x-1/2 w-max max-w-[92%]">
+                            <Badge className="bg-rose-600 text-white border-0 text-xs font-semibold px-2.5 py-0.5 shadow-sm">
+                              Expired — Renew Plan
+                            </Badge>
+                          </div>
                         ) : isIncludedInNewlySelectedSuite ? (
                           <div className="absolute -top-3 left-1/2 -translate-x-1/2 w-max max-w-[92%]">
                             <Badge className="bg-primary text-primary-foreground border-0 text-xs truncate">
@@ -1654,6 +1807,12 @@ let planDisplay = targetPlanNames.map((p) => {
                           <div className="absolute -top-3 left-1/2 -translate-x-1/2 w-max max-w-[92%]">
                             <Badge className="bg-[#e77817] text-white hover:bg-[#ff8a24] border-0 text-xs font-semibold px-2.5 py-0.5 shadow-sm flex items-center gap-1">
                               <Check className="h-3 w-3" /> Active Subscription
+                            </Badge>
+                          </div>
+                        ) : expiredPlanNames.includes("hr") ? (
+                          <div className="absolute -top-3 left-1/2 -translate-x-1/2 w-max max-w-[92%]">
+                            <Badge className="bg-rose-600 text-white border-0 text-xs font-semibold px-2.5 py-0.5 shadow-sm">
+                              Expired — Renew Plan
                             </Badge>
                           </div>
                         ) : isIncludedInNewlySelectedSuite ? (
@@ -1831,6 +1990,12 @@ let planDisplay = targetPlanNames.map((p) => {
                           <div className="absolute -top-3 left-1/2 -translate-x-1/2 w-max max-w-[92%]">
                             <Badge className="bg-[#e77817] text-white hover:bg-[#ff8a24] border-0 text-xs font-semibold px-2.5 py-0.5 shadow-sm flex items-center gap-1">
                               <Check className="h-3 w-3" /> Active Subscription
+                            </Badge>
+                          </div>
+                        ) : expiredPlanNames.includes("hr") ? (
+                          <div className="absolute -top-3 left-1/2 -translate-x-1/2 w-max max-w-[92%]">
+                            <Badge className="bg-rose-600 text-white border-0 text-xs font-semibold px-2.5 py-0.5 shadow-sm">
+                              Expired — Renew Plan
                             </Badge>
                           </div>
                         ) : isIncludedInNewlySelectedSuite ? (
@@ -2012,6 +2177,12 @@ let planDisplay = targetPlanNames.map((p) => {
                           <div className="absolute -top-3 left-1/2 -translate-x-1/2 w-max max-w-[92%]">
                             <Badge className="bg-[#e77817] text-white hover:bg-[#ff8a24] border-0 text-xs font-semibold px-2.5 py-0.5 shadow-sm flex items-center gap-1">
                               <Check className="h-3 w-3" /> Active Subscription
+                            </Badge>
+                          </div>
+                        ) : expiredPlanNames.includes("hr") ? (
+                          <div className="absolute -top-3 left-1/2 -translate-x-1/2 w-max max-w-[92%]">
+                            <Badge className="bg-rose-600 text-white border-0 text-xs font-semibold px-2.5 py-0.5 shadow-sm">
+                              Expired — Renew Plan
                             </Badge>
                           </div>
                         ) : isIncludedInNewlySelectedSuite ? (
@@ -2458,6 +2629,7 @@ let planDisplay = targetPlanNames.map((p) => {
           onOpenChange={setAddonsModalOpen}
           planType={activeAddonPlanType}
           billingCycle={billingCycle}
+          minExtraEmployees={minRequiredExtraEmployees}
           initialValues={{
             extraEmployees: extraEmployeesToAdd,
             extraCrmMembers: extraCrmMembersToAdd,

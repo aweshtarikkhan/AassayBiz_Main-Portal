@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { useSubscription } from "@/hooks/use-subscription";
-import { normalizePlanKey } from "@/lib/subscription";
+import { normalizePlanKey, resolveOrgModuleAccess } from "@/lib/subscription";
 import { ArrowUpCircle } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { SocialMediaLinks } from "@/components/shared/SocialMediaLinks";
@@ -169,9 +169,8 @@ export function AppSidebar() {
   const org = useAppStore((s) => s.organization);
   const isRetail = isRetailOrg(org);
   const featureStore = useFeatureStore();
-  const isTaskEnabled = org?.invoice_preferences?.task_management_enabled === true || featureStore.taskManagementEnabled === true;
-  const isExpenseEnabled = org?.invoice_preferences?.expense_management_enabled === true || featureStore.expenseManagementEnabled === true;
-  const isCrmTeamEnabled = org?.invoice_preferences?.crm_team_enabled !== false;
+  const { isTaskEnabled, isExpenseEnabled } = resolveOrgModuleAccess(org, featureStore);
+  const isCrmTeamEnabled = true;
   const [activeSuite, setActiveSuite] = useState<string>("business_management");
 
   const retailSuites = [
@@ -398,21 +397,13 @@ export function AppSidebar() {
             const list = [
               { title: "Employees", url: "/employees", icon: UserCog, addUrl: "/employees?add=1" },
               { title: "Attendance", url: "/attendance", icon: CalendarCheck, addUrl: null },
-            ];
-            if (isTaskEnabled) {
-              list.push({ title: "Tasks", url: "/tasks", icon: CheckSquare, addUrl: "/tasks?add=1" });
-            }
-            list.push(
+              { title: "Tasks", url: "/tasks", icon: CheckSquare, addUrl: isTaskEnabled ? "/tasks?add=1" : null },
               { title: "Leaves", url: "/leaves", icon: ClipboardList, addUrl: null },
-              { title: "Shifts", url: "/shifts", icon: CalendarCheck, addUrl: null }
-            );
-            if (isExpenseEnabled) {
-              list.push({ title: "Expenses", url: "/employee-expenses", icon: Receipt, addUrl: null });
-            }
-            list.push(
+              { title: "Shifts", url: "/shifts", icon: CalendarCheck, addUrl: null },
+              { title: "Expenses", url: "/employee-expenses", icon: Receipt, addUrl: null },
               { title: "Documents", url: "/employee-documents", icon: ScrollText, addUrl: null },
-              { title: "Payroll", url: "/payroll", icon: Calculator, addUrl: null }
-            );
+              { title: "Payroll", url: "/payroll", icon: Calculator, addUrl: null },
+            ];
             baseItems = list;
           } else if (g.key === "crm") {
             baseItems = (ADMIN_GROUP_ITEMS[g.key]?.items || g.items).filter(item => {

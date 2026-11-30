@@ -341,3 +341,47 @@ export function calculateAddonTotalCost(
   if (!count || count <= 0) return 0;
   return count * monthlyRate * Math.max(1, billingMonths);
 }
+
+/**
+ * Single source of truth for whether Task Management & HR Expense Management
+ * are enabled for an organization (via Add-on purchase or Platform Admin grant).
+ * Used identically across AppLayout, App.tsx, AppSidebar, EmployeesPage, TasksPage, and HRExpensesPage.
+ */
+export function resolveOrgModuleAccess(
+  org: any,
+  featureStore?: {
+    taskManagementEnabled?: boolean;
+    taskEmployeeLimit?: number | null;
+    expenseManagementEnabled?: boolean;
+    expenseEmployeeLimit?: number | null;
+  }
+) {
+  const prefs = org?.invoice_preferences || {};
+
+  const taskEnabledFlag =
+    prefs.task_management_enabled !== undefined
+      ? Boolean(prefs.task_management_enabled)
+      : Boolean(featureStore?.taskManagementEnabled);
+
+  const taskLimit =
+    prefs.task_employee_limit !== undefined && prefs.task_employee_limit !== null
+      ? Number(prefs.task_employee_limit)
+      : Number(featureStore?.taskEmployeeLimit ?? 0);
+
+  const expenseEnabledFlag =
+    prefs.expense_management_enabled !== undefined
+      ? Boolean(prefs.expense_management_enabled)
+      : Boolean(featureStore?.expenseManagementEnabled);
+
+  const expenseLimit =
+    prefs.expense_employee_limit !== undefined && prefs.expense_employee_limit !== null
+      ? Number(prefs.expense_employee_limit)
+      : Number(featureStore?.expenseEmployeeLimit ?? 0);
+
+  return {
+    isTaskEnabled: taskEnabledFlag && taskLimit > 0,
+    taskLimit,
+    isExpenseEnabled: expenseEnabledFlag && expenseLimit > 0,
+    expenseLimit,
+  };
+}

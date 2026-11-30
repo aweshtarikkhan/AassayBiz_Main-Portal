@@ -15,6 +15,7 @@ import { NotificationBell } from "@/components/shared/NotificationBell";
 
 import { TrialBanner } from "@/components/shared/TrialBanner";
 import { PlanSelectorModal } from "@/components/shared/PlanSelectorModal";
+import { PlanExpiryAlertModal } from "@/components/shared/PlanExpiryAlertModal";
 import { AIChatWidget } from "@/components/public/AIChatWidget";
 import { SubscriptionBadge } from "@/components/shared/SubscriptionBadge";
 import { useSubscription } from "@/hooks/use-subscription";
@@ -205,7 +206,7 @@ export function AppLayout() {
   const navigate = useNavigate();
   const location = useLocation();
   const [isPlatformAdmin, setIsPlatformAdmin] = useState(false);
-  const { subscriptionPlan, isOnTrial } = useSubscription();
+  const { subscriptionPlan, isOnTrial, isPaidPlanExpired, isAccountReadOnly, daysSinceExpiry } = useSubscription() as any;
 
   const dynamicPageTitle = getAppPageTitle(location.pathname, org?.name);
 
@@ -215,8 +216,20 @@ export function AppLayout() {
 
   useEffect(() => {
     const handleOpenPlanModal = () => setShowPlanModal(true);
+    const handleReadOnlyBlocked = () => {
+      toast({
+        title: "Account Suspended (Read-Only Mode)",
+        description: "Your subscription expired over 7 days ago. You can only view existing data. Please renew your plan to create or modify records.",
+        variant: "destructive",
+      });
+      window.dispatchEvent(new CustomEvent("open-expiry-alert-modal"));
+    };
     window.addEventListener('open-plan-modal', handleOpenPlanModal);
-    return () => window.removeEventListener('open-plan-modal', handleOpenPlanModal);
+    window.addEventListener('subscription-readonly-blocked', handleReadOnlyBlocked);
+    return () => {
+      window.removeEventListener('open-plan-modal', handleOpenPlanModal);
+      window.removeEventListener('subscription-readonly-blocked', handleReadOnlyBlocked);
+    };
   }, []);
 
   useEffect(() => {
@@ -445,11 +458,6 @@ export function AppLayout() {
                 ...(activeSubs || []).map((s: any) => Number(s.platform_employee_count || s.manual_override_features?.platform_user_limit) || 0)
               );
 
-              maxCrmLimit = Math.max(
-                2,
-                ...(activeSubs || []).map((s: any) => Number(s.manual_override_features?.crm_team_limit) || 0)
-              );
-
               const subOverrides = (activeSubs || []).reduce((acc: any, s: any) => {
                 const m = s.manual_override_features || {};
                 return { ...acc, ...m };
@@ -458,32 +466,48 @@ export function AppLayout() {
               const hasHrOrSuite = parsedPlans.includes('suite') || parsedPlans.includes('hr') || parsedPlans.includes('plan_3') || parsedPlans.includes('plan_4');
               const hasCrmOrSuite = parsedPlans.includes('suite') || parsedPlans.includes('crm') || parsedPlans.includes('plan_3') || parsedPlans.includes('plan_5');
 
-              // If platform admin explicitly disabled, it MUST remain disabled!
-              const adminTaskExplicitFalse = (activeOrg as any)?.invoice_preferences?.task_management_enabled === false || subOverrides.task_management_enabled === false;
-              const adminTaskExplicitTrue = (activeOrg as any)?.invoice_preferences?.task_management_enabled === true || subOverrides.task_management_enabled === true;
-              const isTaskActive = !adminTaskExplicitFalse && (adminTaskExplicitTrue || hasHrOrSuite);
-
-              const adminExpenseExplicitFalse = (activeOrg as any)?.invoice_preferences?.expense_management_enabled === false || subOverrides.expense_management_enabled === false;
-              const adminExpenseExplicitTrue = (activeOrg as any)?.invoice_preferences?.expense_management_enabled === true || subOverrides.expense_management_enabled === true;
-              const isExpenseActive = !adminExpenseExplicitFalse && (adminExpenseExplicitTrue || hasHrOrSuite);
-
               const adminCrmExplicitFalse = (activeOrg as any)?.invoice_preferences?.crm_team_enabled === false || subOverrides.crm_team_enabled === false;
               const adminCrmExplicitTrue = (activeOrg as any)?.invoice_preferences?.crm_team_enabled === true || subOverrides.crm_team_enabled === true;
               const isCrmActive = !adminCrmExplicitFalse && (adminCrmExplicitTrue || hasCrmOrSuite);
 
-              const taskLimit = 
-                subOverrides.task_employee_limit !== undefined && subOverrides.task_employee_limit !== null
-                  ? Number(subOverrides.task_employee_limit)
-                  : ((activeOrg as any)?.invoice_preferences?.task_employee_limit !== undefined && (activeOrg as any)?.invoice_preferences?.task_employee_limit !== null
-                    ? Number((activeOrg as any)?.invoice_preferences?.task_employee_limit)
-                    : (isTaskActive ? 10 : 0));
+              maxCrmLimit = isCrmActive
+                ? Math.max(
+                    2,
+                    ...(activeSubs || []).map((s: any) => Number(s.manual_override_features?.crm_team_limit) || 0)
+                  )
+                : 0;
 
-              const expenseLimit = 
-                subOverrides.expense_employee_limit !== undefined && subOverrides.expense_employee_limit !== null
-                  ? Number(subOverrides.expense_employee_limit)
-                  : ((activeOrg as any)?.invoice_preferences?.expense_employee_limit !== undefined && (activeOrg as any)?.invoice_preferences?.expense_employee_limit !== null
-                    ? Number((activeOrg as any)?.invoice_preferences?.expense_employee_limit)
-                    : (isExpenseActive ? 10 : 0));
+              // Task & Expense Management:
+              // Authoritative source is activeOrg.invoice_preferences (set by Platform Admin RPC or Checkout);
+              // fallback to subOverrides only if invoice_preferences does not explicitly specify it.
+              const orgPrefs = (activeOrg as any)?.invoice_preferences || {};
+
+              const taskLimit =
+                orgPrefs.task_employee_limit !== undefined && orgPrefs.task_employee_limit !== null
+                  ? Number(orgPrefs.task_employee_limit)
+                  : (subOverrides.task_employee_limit !== undefined && subOverrides.task_employee_limit !== null
+                    ? Number(subOverrides.task_employee_limit)
+                    : 0);
+
+              const expenseLimit =
+                orgPrefs.expense_employee_limit !== undefined && orgPrefs.expense_employee_limit !== null
+                  ? Number(orgPrefs.expense_employee_limit)
+                  : (subOverrides.expense_employee_limit !== undefined && subOverrides.expense_employee_limit !== null
+                    ? Number(subOverrides.expense_employee_limit)
+                    : 0);
+
+              const taskPrefFlag =
+                orgPrefs.task_management_enabled !== undefined
+                  ? Boolean(orgPrefs.task_management_enabled)
+                  : Boolean(subOverrides.task_management_enabled);
+
+              const expensePrefFlag =
+                orgPrefs.expense_management_enabled !== undefined
+                  ? Boolean(orgPrefs.expense_management_enabled)
+                  : Boolean(subOverrides.expense_management_enabled);
+
+              const isTaskActive = taskPrefFlag && taskLimit > 0;
+              const isExpenseActive = expensePrefFlag && expenseLimit > 0;
 
               const mergedPreferences = {
                 ...((activeOrg as any)?.invoice_preferences || {}),
@@ -492,7 +516,7 @@ export function AppLayout() {
                 expense_management_enabled: isExpenseActive,
                 expense_employee_limit: expenseLimit,
                 attendance_portal_enabled: (activeOrg as any)?.invoice_preferences?.attendance_portal_enabled ?? subOverrides.attendance_enabled ?? true,
-                crm_team_enabled: (activeOrg as any)?.invoice_preferences?.crm_team_enabled ?? subOverrides.crm_team_enabled ?? true,
+                crm_team_enabled: isCrmActive,
                 crm_team_limit: maxCrmLimit,
                 employee_limit: resolvedEmpLimit,
                 platform_user_limit: maxPlatformUsers,
@@ -546,6 +570,76 @@ export function AppLayout() {
               item_limit: subData.item_limit,
               current_period_end: subData.current_period_end,
             });
+
+            // Check Paid Plan Expiry & 7-Day Grace Period -> Full Read-Only Lockout
+            try {
+              const { data: latestSub } = await supabase
+                .from("subscriptions")
+                .select("current_period_end, status, plans(name)")
+                .eq("org_id", activeOrgId)
+                .order("created_at", { ascending: false })
+                .limit(1)
+                .maybeSingle();
+
+              const hasActiveUnexpiredPaid =
+                (resolvedPlanName !== "free" &&
+                  (!subData.current_period_end || new Date(subData.current_period_end).getTime() > Date.now())) ||
+                (latestSub &&
+                  ["active", "trial", "courtesy"].includes(latestSub.status) &&
+                  normalizePlanKey((latestSub as any).plans?.name || "") !== "free" &&
+                  (!latestSub.current_period_end || new Date(latestSub.current_period_end).getTime() > Date.now()));
+
+              const latestSubPlanKey = normalizePlanKey((latestSub as any)?.plans?.name || "");
+              const orgPlanKey = normalizePlanKey((activeOrg as any)?.subscription_plan || "free");
+              const wasPaidPlan = orgPlanKey !== "free" || latestSubPlanKey !== "free";
+              const expiryStr = (activeOrg as any)?.subscription_end_date || latestSub?.current_period_end;
+
+              if (!hasActiveUnexpiredPaid && wasPaidPlan && expiryStr) {
+                const expMs = new Date(expiryStr).getTime();
+                if (!isNaN(expMs) && expMs < Date.now()) {
+                  const daysExpired = Math.max(0, Math.floor((Date.now() - expMs) / (1000 * 60 * 60 * 24)));
+                  const readOnly = daysExpired > 7;
+                  useFeatureStore.getState().setReadOnlyState({
+                    isPaidPlanExpired: true,
+                    isAccountReadOnly: readOnly,
+                    daysSinceExpiry: daysExpired,
+                  });
+
+                  // Daily Payment Due reminder in platform notifications
+                  const todayStr = new Date().toISOString().slice(0, 10);
+                  const notifKey = `payment_due_notif_${activeOrgId}_${todayStr}`;
+                  if (!localStorage.getItem(notifKey)) {
+                    localStorage.setItem(notifKey, "true");
+                    const graceLeft = Math.max(1, 7 - daysExpired);
+                    await (supabase as any).from("notifications").insert({
+                      org_id: activeOrgId,
+                      title: readOnly
+                        ? "Account Suspended: Payment Overdue"
+                        : "Payment Due: Subscription Expired",
+                      message: readOnly
+                        ? `Your paid subscription expired ${daysExpired} days ago. All services are in Read-Only mode. Renew now to restore access.`
+                        : `Your paid subscription expired ${daysExpired} day(s) ago. Renew within ${graceLeft} day(s) to avoid full service suspension.`,
+                      type: "payment_due",
+                      is_read: false,
+                    });
+                  }
+                } else {
+                  useFeatureStore.getState().setReadOnlyState({
+                    isPaidPlanExpired: false,
+                    isAccountReadOnly: false,
+                    daysSinceExpiry: 0,
+                  });
+                }
+              } else {
+                useFeatureStore.getState().setReadOnlyState({
+                  isPaidPlanExpired: false,
+                  isAccountReadOnly: false,
+                  daysSinceExpiry: 0,
+                });
+              }
+            } catch (expErr) {
+              console.warn("Subscription expiry evaluation error:", expErr);
+            }
           }
         } catch (err) {
           console.error("Failed to load subscription features via RPC:", err);
@@ -968,6 +1062,43 @@ export function AppLayout() {
           </header>
           <TrialBanner onUpgrade={() => setShowPlanModal(true)} />
 
+          {isPaidPlanExpired && (
+            <div
+              className={`px-6 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs sm:text-sm border-b ${
+                isAccountReadOnly
+                  ? "bg-rose-600 text-white border-rose-700"
+                  : "bg-red-50 dark:bg-red-950/40 text-red-800 dark:text-red-200 border-red-200 dark:border-red-900/60"
+              }`}
+            >
+              <div className="flex items-center gap-2 font-medium">
+                <AlertCircle className={`h-4 w-4 shrink-0 ${isAccountReadOnly ? "text-white" : "text-red-600"}`} />
+                {isAccountReadOnly ? (
+                  <span>
+                    <strong>All Services Suspended (Read-Only Mode):</strong> Your paid subscription expired{" "}
+                    {daysSinceExpiry} days ago. Creating, editing, or deleting records is disabled — you can only view existing data.
+                  </span>
+                ) : (
+                  <span>
+                    <strong>Payment Due Reminder:</strong> Your subscription expired{" "}
+                    {daysSinceExpiry === 0 ? "today" : `${daysSinceExpiry} day(s) ago`}. Renew within{" "}
+                    <strong>{Math.max(1, 7 - (daysSinceExpiry || 0))} day(s)</strong> to avoid full service suspension.
+                  </span>
+                )}
+              </div>
+              <Button
+                size="sm"
+                onClick={() => setShowPlanModal(true)}
+                className={`h-7 text-xs font-bold shrink-0 ${
+                  isAccountReadOnly
+                    ? "bg-white text-rose-700 hover:bg-rose-50"
+                    : "bg-red-600 hover:bg-red-700 text-white"
+                }`}
+              >
+                Renew Plan Now
+              </Button>
+            </div>
+          )}
+
           {/* Incomplete Profile Alert Banner - Only shown to business owners, never to invited employees */}
           {(() => {
             const isOrgOwner = (org as any)?.owner_id === (user?.id || profile?.user_id) || userRole === "owner";
@@ -1008,6 +1139,7 @@ export function AppLayout() {
         onClose={() => setShowPlanModal(false)}
         currentPlanName={subscriptionPlan || undefined}
       />
+      <PlanExpiryAlertModal onRenew={() => setShowPlanModal(true)} />
           {/* Floating AI Assistant Chatbot (Available across all authenticated pages) */}
       <AIChatWidget />
     </SidebarProvider>

@@ -9,6 +9,8 @@ import { useToast } from "@/hooks/use-toast";
 import { PublicHeader } from "@/components/public/PublicHeader";
 import logoImg from "@/assets/logo.png";
 import { Eye, EyeOff, Lock, User, Phone, CheckCircle2, ShieldCheck, ArrowRight, Loader2, ShieldAlert, AlertTriangle } from "lucide-react";
+import { getPasswordPolicyError } from "@/lib/password-policy";
+import { PasswordPolicyChecklist } from "@/components/shared/PasswordPolicyChecklist";
 
 export default function ResetPasswordPage() {
   const [password, setPassword] = useState("");
@@ -325,10 +327,11 @@ export default function ResetPasswordPage() {
       return;
     }
 
-    if (password.length < 8) {
+    const pwError = getPasswordPolicyError(password);
+    if (pwError) {
       toast({
-        title: "Password Too Short",
-        description: "Password must be at least 8 characters long.",
+        title: "Weak Password",
+        description: pwError,
         variant: "destructive"
       });
       return;
@@ -664,9 +667,12 @@ export default function ResetPasswordPage() {
                   <div className="space-y-4 pt-1 border-t border-slate-100">
                     {/* New Password */}
                     <div className="space-y-1.5">
-                      <Label htmlFor="newPassword" className="text-xs font-semibold text-slate-700">
-                        {isInvite ? "Create Password" : "New Password"} <span className="text-rose-500">*</span>
-                      </Label>
+                      <div className="flex items-center gap-1.5">
+                        <Label htmlFor="newPassword" className="text-xs font-semibold text-slate-700">
+                          {isInvite ? "Create Password" : "New Password"} <span className="text-rose-500">*</span>
+                        </Label>
+                        <PasswordPolicyChecklist password={password} />
+                      </div>
                       <div className="relative">
                         <Input
                           id="newPassword"
@@ -714,15 +720,9 @@ export default function ResetPasswordPage() {
                   </div>
 
                   {/* Security requirements checklist */}
-                  <div className="bg-slate-50 rounded-xl p-3 border border-slate-100 space-y-1.5 text-xs text-slate-600">
-                    <div className="flex items-center gap-2">
-                      <CheckCircle2 className={`h-3.5 w-3.5 ${password.length >= 8 ? "text-emerald-600" : "text-slate-300"}`} />
-                      <span>At least 8 characters long</span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <CheckCircle2 className={`h-3.5 w-3.5 ${password && password === confirmPassword ? "text-emerald-600" : "text-slate-300"}`} />
-                      <span>Passwords match</span>
-                    </div>
+                  <div className="bg-slate-50 rounded-xl px-3 py-2 border border-slate-100 text-xs text-slate-600 flex items-center gap-2">
+                    <CheckCircle2 className={`h-3.5 w-3.5 ${password && password === confirmPassword ? "text-emerald-600" : "text-slate-300"}`} />
+                    <span>Passwords match</span>
                   </div>
 
                 </CardContent>

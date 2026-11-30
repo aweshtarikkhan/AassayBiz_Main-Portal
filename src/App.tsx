@@ -9,6 +9,8 @@ import { AppLayout } from "@/components/layout/AppLayout";
 import { FeatureGuard } from "@/components/layout/FeatureGuard";
 import { useFeatureStore } from "@/store/feature-store";
 import { useAppStore } from "@/store/app-store";
+import { AddonPurchaseGate } from "@/components/shared/AddonPurchaseGate";
+import { resolveOrgModuleAccess } from "@/lib/subscription";
 
 const SalesReportsPage = lazy(() => import("./pages/SalesReportsPage"));
 const InventoryReportsPage = lazy(() => import("./pages/InventoryReportsPage"));
@@ -158,29 +160,23 @@ function AuthErrorRedirector() {
 
 const TaskManagementRoute = () => {
   const org = useAppStore((s) => s.organization);
-  const taskStore = useFeatureStore((s) => s.taskManagementEnabled);
-  const isEnabled = org?.invoice_preferences?.task_management_enabled === true || taskStore === true;
-  return isEnabled ? (
+  const featureStore = useFeatureStore();
+  const { isTaskEnabled } = resolveOrgModuleAccess(org, featureStore);
+  return isTaskEnabled ? (
     <TasksPage />
   ) : (
-    <ComingSoonPage
-      title="Task Management"
-      description="Task Management is not enabled for your organization. Please contact your platform administrator to grant access."
-    />
+    <AddonPurchaseGate module="task" />
   );
 };
 
 const ExpenseManagementRoute = () => {
   const org = useAppStore((s) => s.organization);
-  const expenseStore = useFeatureStore((s) => s.expenseManagementEnabled);
-  const isEnabled = org?.invoice_preferences?.expense_management_enabled === true || expenseStore === true;
-  return isEnabled ? (
+  const featureStore = useFeatureStore();
+  const { isExpenseEnabled } = resolveOrgModuleAccess(org, featureStore);
+  return isExpenseEnabled ? (
     <HRExpensesPage />
   ) : (
-    <ComingSoonPage
-      title="Expense Management"
-      description="Expense Management is not enabled for your organization. Please contact your platform administrator to grant access."
-    />
+    <AddonPurchaseGate module="expense" />
   );
 };
 

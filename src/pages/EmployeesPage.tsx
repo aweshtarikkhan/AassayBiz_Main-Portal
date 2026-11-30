@@ -18,7 +18,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
-import { hasModuleAccess, calculateEmployeeLimit, getPlanDisplayName } from "@/lib/subscription";
+import { hasModuleAccess, calculateEmployeeLimit, getPlanDisplayName, resolveOrgModuleAccess } from "@/lib/subscription";
 import { LockedFeature } from "@/components/subscription/LockedFeature";
 import { UpgradeModal } from "@/components/subscription/UpgradeModal";
 import { LimitReachedAlert } from "@/components/shared/LimitReachedAlert";
@@ -81,21 +81,12 @@ export default function EmployeesPage() {
   const [portalPassword, setPortalPassword] = useState("");
   const [portalLoading, setPortalLoading] = useState(false);
   const featureStore = useFeatureStore();
-  const isTaskModuleEnabled = 
-    org?.invoice_preferences?.task_management_enabled !== false &&
-    (org?.invoice_preferences?.task_management_enabled === true || featureStore.taskManagementEnabled === true);
-  const isExpenseModuleEnabled = 
-    org?.invoice_preferences?.expense_management_enabled !== false &&
-    (org?.invoice_preferences?.expense_management_enabled === true || featureStore.expenseManagementEnabled === true);
-
-  const taskLimit = 
-    org?.invoice_preferences?.task_employee_limit !== undefined && org?.invoice_preferences?.task_employee_limit !== null
-      ? Number(org.invoice_preferences.task_employee_limit)
-      : (featureStore.taskEmployeeLimit !== undefined && featureStore.taskEmployeeLimit !== null ? Number(featureStore.taskEmployeeLimit) : (isTaskModuleEnabled ? 10 : 0));
-  const expenseLimit = 
-    org?.invoice_preferences?.expense_employee_limit !== undefined && org?.invoice_preferences?.expense_employee_limit !== null
-      ? Number(org.invoice_preferences.expense_employee_limit)
-      : (featureStore.expenseEmployeeLimit !== undefined && featureStore.expenseEmployeeLimit !== null ? Number(featureStore.expenseEmployeeLimit) : (isExpenseModuleEnabled ? 10 : 0));
+  const {
+    isTaskEnabled: isTaskModuleEnabled,
+    taskLimit,
+    isExpenseEnabled: isExpenseModuleEnabled,
+    expenseLimit,
+  } = resolveOrgModuleAccess(org, featureStore);
 
   const taskAssignedCount = useMemo(() => {
     return rows.filter((r: any) => 

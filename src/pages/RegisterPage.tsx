@@ -7,6 +7,8 @@ import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
 import { SEO } from "@/components/shared/SEO";
+import { getPasswordPolicyError } from "@/lib/password-policy";
+import { PasswordPolicyChecklist } from "@/components/shared/PasswordPolicyChecklist";
 import { Eye, EyeOff } from "lucide-react";
 import logoImg from "@/assets/logo.png";
 
@@ -102,8 +104,9 @@ export default function RegisterPage() {
       return;
     }
 
-    if (password.length < 8) {
-      toast({ title: "Password too short", description: "Minimum 8 characters", variant: "destructive" });
+    const pwError = getPasswordPolicyError(password);
+    if (pwError) {
+      toast({ title: "Weak Password", description: pwError, variant: "destructive" });
       return;
     }
     setLoading(true);
@@ -299,9 +302,12 @@ export default function RegisterPage() {
               </div>
 
               <div className="space-y-2">
-                <Label htmlFor="regPassword">Password</Label>
+                <div className="flex items-center gap-1.5">
+                  <Label htmlFor="regPassword">Password</Label>
+                  <PasswordPolicyChecklist password={password} />
+                </div>
                 <div className="relative">
-                  <Input id="regPassword" type={showPassword ? "text" : "password"} placeholder="Min. 8 characters" value={password} onChange={(e) => setPassword(e.target.value)} required />
+                  <Input id="regPassword" type={showPassword ? "text" : "password"} placeholder="Min. 8 chars" value={password} onChange={(e) => setPassword(e.target.value)} required />
                   <button type="button" onClick={() => setShowPassword(!showPassword)} className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground">
                     {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>

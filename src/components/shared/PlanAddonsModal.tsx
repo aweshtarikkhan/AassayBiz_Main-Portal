@@ -40,6 +40,7 @@ interface PlanAddonsModalProps {
   initialValues: PlanAddonsValues;
   onSave: (newValues: PlanAddonsValues) => void;
   planDisplayName?: string;
+  minExtraEmployees?: number;
 }
 
 export function PlanAddonsModal({
@@ -50,6 +51,7 @@ export function PlanAddonsModal({
   initialValues,
   onSave,
   planDisplayName,
+  minExtraEmployees = 0,
 }: PlanAddonsModalProps) {
   const { pricing } = usePlatformPricing();
   const isYearly = billingCycle === "yearly";
@@ -62,7 +64,7 @@ export function PlanAddonsModal({
   // Sync state whenever modal opens or initialValues change
   useEffect(() => {
     if (open) {
-      setExtraEmployees(initialValues.extraEmployees || 0);
+      setExtraEmployees(Math.max(minExtraEmployees, initialValues.extraEmployees || 0));
       setExtraCrmMembers(initialValues.extraCrmMembers || 0);
       setTaskEmployees(initialValues.taskEmployees || 0);
       setExpenseEmployees(initialValues.expenseEmployees || 0);
@@ -113,13 +115,13 @@ export function PlanAddonsModal({
 
   const handleReset = () => {
     if (planType === "hr") {
-      setExtraEmployees(0);
+      setExtraEmployees(minExtraEmployees);
       setTaskEmployees(0);
       setExpenseEmployees(0);
     } else if (planType === "crm") {
       setExtraCrmMembers(0);
     } else if (planType === "suite") {
-      setExtraEmployees(0);
+      setExtraEmployees(minExtraEmployees);
       setExtraCrmMembers(0);
       setTaskEmployees(0);
       setExpenseEmployees(0);
@@ -203,17 +205,18 @@ export function PlanAddonsModal({
                   <div className="flex items-center gap-2 bg-white border border-slate-200 rounded-xl p-1 shadow-2xs">
                     <button
                       type="button"
-                      onClick={() => setExtraEmployees(Math.max(0, extraEmployees - 1))}
-                      className="w-8 h-8 flex items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 transition-colors"
+                      onClick={() => setExtraEmployees(Math.max(minExtraEmployees, extraEmployees - 1))}
+                      disabled={extraEmployees <= minExtraEmployees}
+                      className="w-8 h-8 flex items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 disabled:opacity-40 transition-colors"
                       title="Decrease"
                     >
                       <Minus className="w-4 h-4" />
                     </button>
                     <input
                       type="number"
-                      min={0}
+                      min={minExtraEmployees}
                       value={extraEmployees}
-                      onChange={(e) => setExtraEmployees(Math.max(0, parseInt(e.target.value) || 0))}
+                      onChange={(e) => setExtraEmployees(Math.max(minExtraEmployees, parseInt(e.target.value) || 0))}
                       className="w-12 text-center font-bold text-sm text-slate-900 bg-transparent focus:outline-none"
                     />
                     <button
@@ -240,7 +243,7 @@ export function PlanAddonsModal({
                   <button
                     key={num}
                     type="button"
-                    onClick={() => setExtraEmployees(num)}
+                    onClick={() => setExtraEmployees(Math.max(minExtraEmployees, num))}
                     className={`text-xs px-2.5 py-1 rounded-lg border transition-all ${
                       extraEmployees === num
                         ? "bg-[#e77817] text-white border-[#e77817] font-bold shadow-2xs"
@@ -253,7 +256,7 @@ export function PlanAddonsModal({
                 {extraEmployees > 0 && (
                   <button
                     type="button"
-                    onClick={() => setExtraEmployees(0)}
+                    onClick={() => setExtraEmployees(minExtraEmployees)}
                     className="text-xs text-slate-400 hover:text-slate-600 underline ml-auto"
                   >
                     Clear

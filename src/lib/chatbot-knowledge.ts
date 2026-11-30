@@ -926,18 +926,39 @@ IMPORTANT CONTACT RULES:
 
   * Plan Upgrade & Pricing Page Synchronization:
     - Plan Selector Modal (/pricing & Settings > Upgrade Plan): Synchronized with the main pricing cards, featuring a dedicated '+ Add-on' button alongside 'Get Started', clean spacing, and removal of redundant bottom add-on boxes.
+    - Billing-Cycle Specific Promo Codes (Platform Admin > Coupons): When creating a promo code in Platform Admin, admins can choose whether the coupon applies to 'All Plans (Monthly & Yearly)', 'Monthly Plans Only', or 'Yearly Plans Only' (stored in coupons.applicable_cycles). During checkout and billing-cycle switching, validate_coupon strictly enforces that the promo code only applies to its configured billing cycle.
 
   * Automated Subscription Expiry & Renewal Notification Popup System:
     - Dedicated Expiry Alert Modal in Main Portal: On the Main Portal Dashboard (/dashboard), an automated intelligent subscription alert modal (PlanExpiryAlertModal) monitors the active business subscription expiration date (evaluating both 'organizations.subscription_end_date' and 'subscriptions.current_period_end').
     - Multi-Tier Notification Rules:
       * 7 to 2 Days Before Expiration (1 < Days Left <= 7): The notification popup appears ONLY ONCE per browser session on the Dashboard page when logging in or refreshing. Dismissing or viewing it sets a session key so the user is not disrupted on subsequent navigation within the same session.
-      * Last 1 Day & Expired State (Days Left <= 1 or Days Left <= 0): Urgent alert mode is triggered. The popup appears on EVERY page refresh/load of the Dashboard page to ensure prompt renewal and avoid business interruption.
-      * Active Paid Plans (> 7 Days Left) & Free Plans: The popup strictly does NOT appear for active subscriptions with more than 7 days remaining or standard free plan accounts.
+      * Last 1 Day & Post-Expiry 7-Day Grace Period (Days Left <= 1 or 0 <= Days Expired <= 7): Urgent alert mode is triggered. The popup appears on EVERY page refresh/load across the Main Portal, and a daily "Payment Due" reminder notification is sent to the platform Notification Bell.
+      * Full Service Suspension & Read-Only Mode (> 7 Days After Paid Plan Expiry): If payment is not completed within 7 days after a paid plan expires, ALL services—including Free tier create, edit, and delete actions—are revoked. The account enters strict Read-Only mode where the user can only view existing/old data (invoices, clients, employees, reports, etc.) and cannot create or modify any records until the plan is renewed. The suspension popup appears on every page refresh alongside a persistent Read-Only top banner.
+      * Active Paid Plans (> 7 Days Left) & Standard Free Plans: The popup strictly does NOT appear for active subscriptions with more than 7 days remaining or standard free plan accounts that never purchased a paid plan.
     - Modal Details & Direct Renewal Action:
       * Visual Styling: Displays an amber badge and timer icon for expiring plans, or an animated red shield and warning banner for expired subscriptions.
       * Comprehensive Details: Shows the Business / Organization Name, Active Plan Name (e.g. Business HR, Business Suite), and the exact expiry date along with days remaining or days elapsed.
-      * Prominent "Renew Plan Now" Button: Clicking the renewal button immediately launches the PlanSelectorModal with existing plan configurations, allowing one-click renewal and checkout.
+      * Prominent "Renew Plan Now" Button & Auto-Staff Capacity Renewal: Clicking the renewal button immediately launches the PlanSelectorModal with the expired plan pre-selected (never showing ₹0.00 or "Active Plan" when expired). If the organization has more than 10 active employees (e.g., 13 employees), the minimum required extra employee slots (e.g., 3 extra employees) are automatically added to the renewal checkout, and the user can add more slots if needed.
       * Automatic Suppression Upon Renewal: Once the subscription is renewed and the new expiration date is extended into the future (> 7 days), the popup is automatically silenced.
+
+  * Attendance Portal Employee Access Revocation on Plan Expiry:
+    - Organization-Wide Revocation: When an organization's subscription (Business HR or Business Suite) expires (or trial period ends), all associated staff and employees (whether 10, 25, or more) immediately lose access to the Attendance Portal (attendance.aassaybiz.com).
+    - Blocked Login with Clear Messaging: If an employee attempts to log in with valid credentials after plan expiry, the authentication gate rejects the session, signs out the user, wipes cached credentials, and presents the clear notification:
+      "Your organization's subscription has expired. Please contact your administrator to renew the plan."
+    - Active Session Termination: If an employee is already logged in when the plan expires or refreshes the attendance dashboard, the layout guard immediately terminates the session, redirects to the login screen, and displays the expired plan alert.
+
+  * Strict Zero-Default & Direct Add-on Purchase Flow for Task, Expense & CRM Sales Team:
+    - Zero Default Slots: Task Management and Expense Claims Management strictly default to 0 employee slots and remain disabled unless explicitly purchased as an Add-on or manually granted by a Platform Admin. Free plan users also have 0 Sales Team (/crm-team) access until they activate Business CRM or Business Suite.
+    - Always Visible in Sidebar: 'Tasks' (/tasks) and 'Expenses' (/employee-expenses) under Business HR, and 'Sales Team' (/crm-team) under Business CRM are always visible in the Main Portal sidebar.
+    - Pure English Guide, Prerequisite Auto-Inclusion & Direct Billing Redirect (AddonPurchaseGate):
+      * Opening Tasks, Expenses, or Sales Team without active access displays a clean English-only explanation of what the module is used for, how it works, and an interactive slot selector.
+      * Business HR Prerequisite for Tasks/Expenses: Task Management and Expense Management add-ons cannot be purchased standalone without Business HR or Business Suite. If an organization is on the Free plan (or lacks HR/Suite), Business HR is automatically included in the purchase, defaulting to Yearly billing with an option to switch to Monthly both on the gate and directly on the /checkout billing page.
+      * Business CRM Prerequisite for Sales Team: If an organization lacks Business CRM or Business Suite, Business CRM is automatically included (defaulting to Yearly with a Monthly option on the billing page). Business CRM includes 2 Sales Team members FREE; selecting 3 or more members clearly shows 2 free included members plus additional add-on members at ₹99/month each.
+      * Instant Activation: Completing payment on /checkout immediately unlocks the base plan and selected add-on slots.
+    - Attendance Portal Enforcement: The Employee Attendance Portal strictly verifies both organization-level purchase/enablement (invoice_preferences.task_management_enabled / expense_management_enabled with limit > 0) and employee-level assignment before allowing access to /tasks or /expenses.
+
+  * Main Portal Sign-Up & Account Password Policy:
+    - Strong Password Requirement for All New Accounts (/register & /reset-password): Every new account created on the Main Portal must use a password with at least 8 characters, including at least 1 uppercase letter (A-Z), 1 lowercase letter (a-z), 1 number (0-9), and 1 special character. Clicking the (i) info button next to the Password label opens a live checklist popover displaying requirement progress.
 
 --- END OF KNOWLEDGE BASE ---
 `;
