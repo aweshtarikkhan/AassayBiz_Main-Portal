@@ -560,7 +560,24 @@ export default function CheckoutPage() {
               console.warn("Organization billing update notice:", orgUpdateErr);
             }
 
-            // B2. If Task or Expense add-on slots were purchased, activate exact employee slots in organization preferences
+            // Compute synced expiry date (matches active plan when add-on only, or +1yr/+1mo for new plan)
+            const syncedEndIso = verifyData?.result?.current_period_end || checkoutData.syncedPeriodEnd || null;
+            const now = new Date();
+            const periodEnd =
+              checkoutData.isAddonOnlyPurchase && syncedEndIso
+                ? new Date(syncedEndIso)
+                : (() => {
+                    const end = new Date(now);
+                    if (checkoutData.billingCycle === "yearly") {
+                      end.setFullYear(end.getFullYear() + 1);
+                    } else {
+                      end.setMonth(end.getMonth() + 1);
+                    }
+                    return end;
+                  })();
+            const addonExpiryIso = periodEnd.toISOString();
+
+            // B2. If Task or Expense add-on slots were purchased, activate exact employee slots & synced expiry in organization preferences
             if ((checkoutData.taskEmployeesToAdd || 0) > 0 || (checkoutData.expenseEmployeesToAdd || 0) > 0) {
               try {
                 const { data: orgRow } = await supabase
@@ -575,11 +592,13 @@ export default function CheckoutPage() {
                 if ((checkoutData.taskEmployeesToAdd || 0) > 0) {
                   updatedPrefs.task_management_enabled = true;
                   updatedPrefs.task_employee_limit = (Number(currPrefs.task_employee_limit) || 0) + Number(checkoutData.taskEmployeesToAdd);
+                  updatedPrefs.task_management_expires_at = addonExpiryIso;
                 }
 
                 if ((checkoutData.expenseEmployeesToAdd || 0) > 0) {
                   updatedPrefs.expense_management_enabled = true;
                   updatedPrefs.expense_employee_limit = (Number(currPrefs.expense_employee_limit) || 0) + Number(checkoutData.expenseEmployeesToAdd);
+                  updatedPrefs.expense_management_expires_at = addonExpiryIso;
                 }
 
                 await supabase
@@ -642,22 +661,7 @@ export default function CheckoutPage() {
               useFeatureStore.getState().setOrgFeatures(orgId, verifyData.result.features);
             }
 
-            const syncedEndIso = verifyData?.result?.current_period_end || checkoutData.syncedPeriodEnd || null;
-
             // E. Build official Tax Invoice Payload
-            const now = new Date();
-            const periodEnd =
-              checkoutData.isAddonOnlyPurchase && syncedEndIso
-                ? new Date(syncedEndIso)
-                : (() => {
-                    const end = new Date(now);
-                    if (checkoutData.billingCycle === "yearly") {
-                      end.setFullYear(end.getFullYear() + 1);
-                    } else {
-                      end.setMonth(end.getMonth() + 1);
-                    }
-                    return end;
-                  })();
 
             const formatDateStr = (d: Date) =>
               d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });

@@ -20,6 +20,7 @@ import { isRetailOrg } from "@/lib/business-category";
 
 const TEMPLATE_STYLES = [
   { id: "retail_a5", name: "Retail A5 Invoice", description: "Official retail A5 invoice with diagonal header banner, branded contact icons, boxed invoice metadata, and curved footer." },
+  { id: "retail_classic", name: "Retail Classic Bill (A5 / Medical & Counter)", description: "Classic bordered retail & medical bill with GST/DL header, Doctor/Custom Fields box, Pack/MRP/Batch/EXP table, exact item rows, and amount in words." },
   { id: "industry_a5_modern", name: "Modern Cyan A5 (Industry)", description: "High-contrast cyan & dark slate A5 template designed specifically for industrial businesses with angled dual-tone headers, payment methods, and contact badges." },
   { id: "industry_a5_classic", name: "Clean Minimalist A5 (Industry)", description: "Monochrome precision A5 layout featuring dual Invoice-To / Ship-To billing panels, hatched Total Due card, and 3-column settlement footer." },
   { id: "industry_a6_monochrome", name: "Classic Monochrome A6", description: "Monochrome precision A6 template with black pill headers, dotted billing fields, strict tabular border, and compact terms & signatory." },
@@ -141,17 +142,17 @@ export default function TemplateCustomizationPage() {
 
   const visibleStyles = TEMPLATE_STYLES.filter((tpl) => {
     if (paperSize === "a5") {
-      if (isRetail) return tpl.id === "retail_a5";
+      if (isRetail) return tpl.id === "retail_a5" || tpl.id === "retail_classic";
       return tpl.id === "industry_a5_modern" || tpl.id === "industry_a5_classic";
     }
     if (paperSize === "pos80") return tpl.id === "pos_clean" || tpl.id === "pos_detailed";
-    if (isRetail) return tpl.id === "retail_a5" || tpl.id === "pos_clean" || tpl.id === "pos_detailed";
-    return tpl.id !== "retail_a5" && tpl.id !== "industry_a5_modern" && tpl.id !== "industry_a5_classic" && tpl.id !== "pos_clean" && tpl.id !== "pos_detailed";
+    if (isRetail) return tpl.id === "retail_a5" || tpl.id === "retail_classic" || tpl.id === "pos_clean" || tpl.id === "pos_detailed";
+    return tpl.id !== "retail_a5" && tpl.id !== "retail_classic" && tpl.id !== "industry_a5_modern" && tpl.id !== "industry_a5_classic" && tpl.id !== "pos_clean" && tpl.id !== "pos_detailed";
   });
 
   const handleSelectStyle = (tplId: string) => {
     setStyle(tplId);
-    if (tplId === "retail_a5" || tplId === "industry_a5_modern" || tplId === "industry_a5_classic") setPaperSize("a5");
+    if (tplId === "retail_a5" || tplId === "retail_classic" || tplId === "industry_a5_modern" || tplId === "industry_a5_classic") setPaperSize("a5");
     if (tplId === "pos_clean" || tplId === "pos_detailed") setPaperSize("pos80");
   };
 

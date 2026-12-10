@@ -10,6 +10,7 @@ import { ModernNavyInvoiceTemplate } from "./ModernNavyInvoiceTemplate";
 import { ModernTealInvoiceTemplate } from "./ModernTealInvoiceTemplate";
 import { ModernCrimsonInvoiceTemplate } from "./ModernCrimsonInvoiceTemplate";
 import { RetailA5InvoiceTemplate } from "./RetailA5InvoiceTemplate";
+import { RetailClassicInvoiceTemplate } from "./RetailClassicInvoiceTemplate";
 import { IndustryA5ModernInvoiceTemplate } from "./IndustryA5ModernInvoiceTemplate";
 import { IndustryA5ClassicInvoiceTemplate } from "./IndustryA5ClassicInvoiceTemplate";
 import { IndustryA6MonochromeInvoiceTemplate } from "./IndustryA6MonochromeInvoiceTemplate";
@@ -137,6 +138,21 @@ export function StyledInvoiceTemplate({ org, invoice, lines, fmt, type = "invoic
   }
 
   // Dedicated Retail A5 & POS Templates
+  if (tplStyle === "retail_classic") {
+    return (
+      <RetailClassicInvoiceTemplate
+        org={org}
+        invoice={invoice}
+        lines={lines}
+        fmt={fmt}
+        type={type}
+        taxBreakdown={taxBreakdown}
+        isInterstate={isInterstate}
+        showSignature={showSignature}
+      />
+    );
+  }
+
   if (tplStyle === "retail_a5" || (paperSize === "a5" && isRetailOrg(org))) {
     return (
       <RetailA5InvoiceTemplate

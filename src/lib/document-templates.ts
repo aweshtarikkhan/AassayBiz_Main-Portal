@@ -119,6 +119,15 @@ export const DOCUMENT_TEMPLATES = [
     category: "retail",
   },
   {
+    id: "retail_classic",
+    name: "Retail Classic Bill (A5 / Medical & Counter)",
+    description: "Classic bordered retail & medical bill with GST/DL header, Doctor/Custom Fields box, Pack/MRP/Batch/EXP table, exact item rows, and amount in words.",
+    preview: "bg-blue-50 border-blue-900/30",
+    features: ["A5 classic bill", "Doctor & Custom Fields", "Pack/MRP/Batch/EXP", "Exact item rows", "Amount in words"],
+    recommendedPaperSize: "a5",
+    category: "retail",
+  },
+  {
     id: "pos_clean",
     name: "POS Thermal Slip (Clean Receipt)",
     description: "Clean high-contrast 80mm thermal receipt with company header, instant customer info, item price table, and UPI/Cash grand total.",

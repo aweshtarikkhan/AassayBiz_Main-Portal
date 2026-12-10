@@ -39,11 +39,36 @@ export function SalaryStructureDialog({
   const [loading, setLoading] = useState(false);
   const [sigDialogOpen, setSigDialogOpen] = useState(false);
   const [form, setForm] = useState<SalaryStructure>(DEFAULT_SALARY_STRUCTURE);
+  const [wagerRate, setWagerRate] = useState<number>(0);
+  const [includeHolidaysInPay, setIncludeHolidaysInPay] = useState<boolean>(false);
+  const isWager = employee?.wage_type === "daily" || employee?.wage_type === "hourly";
+  const isDailyWager = employee?.wage_type === "daily";
 
   useEffect(() => {
     if (open && employee) {
       const parsed = parseEmployeeSalaryStructure(employee);
-      setForm(parsed);
+      if (employee.wage_type === "daily" || employee.wage_type === "hourly") {
+        const initialRate =
+          employee.wage_type === "daily"
+            ? Number(employee.daily_rate ?? parsed.daily_rate ?? (employee.monthly_salary ? +(employee.monthly_salary / 26).toFixed(2) : 0))
+            : Number(employee.hourly_rate ?? parsed.hourly_rate ?? 0);
+        setWagerRate(initialRate);
+        setIncludeHolidaysInPay(!!parsed.include_holidays_in_pay);
+        setForm({
+          ...parsed,
+          daily_rate: employee.wage_type === "daily" ? initialRate : Number(employee.daily_rate ?? parsed.daily_rate ?? 0),
+          hourly_rate: employee.wage_type === "hourly" ? initialRate : Number(employee.hourly_rate ?? parsed.hourly_rate ?? 0),
+          include_holidays_in_pay: !!parsed.include_holidays_in_pay,
+          pf_applicable: false,
+          esic_applicable: false,
+          pt_applicable: false,
+          tds_amount: 0,
+          loan_emi: 0,
+          other_deductions: 0,
+        });
+      } else {
+        setForm(parsed);
+      }
     }
   }, [open, employee]);
 
@@ -117,21 +142,21 @@ export function SalaryStructureDialog({
 
   let estPf = 0;
   const pfRate = (Number(form.pf_percent) || 12) / 100;
-  if (form.pf_applicable) {
+  if (!isWager && form.pf_applicable) {
     const pfBase = Number(form.basic || 0) + Number(form.da || 0);
     estPf = form.pf_capped ? +(Math.min(pfBase, 15000) * pfRate).toFixed(2) : +(pfBase * pfRate).toFixed(2);
   }
 
   let estEsic = 0;
   const esicRate = (Number(form.esic_percent) || 0.75) / 100;
-  if (form.esic_applicable && (form.esic_custom_limit ? true : form.monthly_gross <= 21000)) {
+  if (!isWager && form.esic_applicable && (form.esic_custom_limit ? true : form.monthly_gross <= 21000)) {
     estEsic = +(totalEarnings * esicRate).toFixed(2);
   }
 
-  const estPt = form.pt_applicable ? Number(form.pt_amount || 200) : 0;
-  const estTds = Number(form.tds_amount || 0);
-  const estLoan = Number(form.loan_emi || 0);
-  const estOtherDed = Number(form.other_deductions || 0);
+  const estPt = !isWager && form.pt_applicable ? Number(form.pt_amount || 200) : 0;
+  const estTds = isWager ? 0 : Number(form.tds_amount || 0);
+  const estLoan = isWager ? 0 : Number(form.loan_emi || 0);
+  const estOtherDed = isWager ? 0 : Number(form.other_deductions || 0);
 
   const totalDeductions = +(estPf + estEsic + estPt + estTds + estLoan + estOtherDed).toFixed(2);
   const netTakeHome = Math.max(0, +(totalEarnings - totalDeductions).toFixed(2));
@@ -140,16 +165,47 @@ export function SalaryStructureDialog({
     if (!employee?.id) return;
     setLoading(true);
     try {
+      const computedMonthlyForWager = isDailyWager
+        ? +(Number(wagerRate || 0) * 26).toFixed(2)
+        : +(Number(wagerRate || 0) * 208).toFixed(2);
+
+      const payloadStruct = isWager
+        ? {
+            ...form,
+            daily_rate: isDailyWager ? Number(wagerRate || 0) : Number(employee.daily_rate || form.daily_rate || 0),
+            hourly_rate: !isDailyWager ? Number(wagerRate || 0) : Number(employee.hourly_rate || form.hourly_rate || 0),
+            include_holidays_in_pay: includeHolidaysInPay,
+            pf_applicable: false,
+            esic_applicable: false,
+            pt_applicable: false,
+            tds_amount: 0,
+            loan_emi: 0,
+            other_deductions: 0,
+          }
+        : form;
+
+      const updatePayload: any = {
+        basic_percent: form.basic_percent || 50,
+        hra_percent: form.hra_percent || 20,
+        pf_applicable: isWager ? false : form.pf_applicable,
+        esic_applicable: isWager ? false : form.esic_applicable,
+        salary_structure: payloadStruct,
+      };
+
+      if (isWager) {
+        if (isDailyWager) {
+          updatePayload.daily_rate = Number(wagerRate || 0);
+        } else {
+          updatePayload.hourly_rate = Number(wagerRate || 0);
+        }
+        updatePayload.monthly_salary = computedMonthlyForWager;
+      } else {
+        updatePayload.monthly_salary = form.monthly_gross;
+      }
+
       const { error } = await (supabase as any)
         .from("employees")
-        .update({
-          monthly_salary: form.monthly_gross,
-          basic_percent: form.basic_percent || 50,
-          hra_percent: form.hra_percent || 20,
-          pf_applicable: form.pf_applicable,
-          esic_applicable: form.esic_applicable,
-          salary_structure: form,
-        })
+        .update(updatePayload)
         .eq("id", employee.id);
 
       if (error) throw error;
@@ -178,22 +234,28 @@ export function SalaryStructureDialog({
                 <Calculator className="w-5 h-5" />
               </div>
               <div>
-                <DialogTitle className="text-xl font-bold">Employee Salary & Benefits Structure</DialogTitle>
+                <DialogTitle className="text-xl font-bold">
+                  {isWager ? (isDailyWager ? "Daily Wager Salary & Overtime Config" : "Hourly Wager Salary & Overtime Config") : "Employee Salary & Benefits Structure"}
+                </DialogTitle>
                 <DialogDescription>
-                  Configure earnings, allowances, benefits & statutory deductions for <strong className="text-foreground">{employee?.name}</strong> {employee?.employee_code && `(${employee.employee_code})`}
+                  {isWager
+                    ? <>Configure wage rate, holiday pay &amp; overtime rate for <strong className="text-foreground">{employee?.name}</strong> {employee?.employee_code && `(${employee.employee_code})`}</>
+                    : <>Configure earnings, allowances, benefits &amp; statutory deductions for <strong className="text-foreground">{employee?.name}</strong> {employee?.employee_code && `(${employee.employee_code})`}</>}
                 </DialogDescription>
               </div>
             </div>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="border-blue-300 text-blue-700 bg-blue-50 hover:bg-blue-100 dark:bg-blue-950 dark:border-blue-800 dark:text-blue-300"
-              onClick={() => handleApplyStandard()}
-            >
-              <Sparkles className="w-4 h-4 mr-1.5 text-blue-600" />
-              Auto-Standard Preset (50:20)
-            </Button>
+            {!isWager && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="border-blue-300 text-blue-700 bg-blue-50 hover:bg-blue-100 dark:bg-blue-950 dark:border-blue-800 dark:text-blue-300"
+                onClick={() => handleApplyStandard()}
+              >
+                <Sparkles className="w-4 h-4 mr-1.5 text-blue-600" />
+                Auto-Standard Preset (50:20)
+              </Button>
+            )}
           </div>
         </DialogHeader>
 
@@ -201,29 +263,56 @@ export function SalaryStructureDialog({
           {/* Main Controls - 2 Cols */}
           <div className="lg:col-span-2 space-y-4">
             
-            {/* Top Base Gross Input */}
-            <div className="p-4 bg-slate-50 dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row gap-4 sm:items-center justify-between">
-              <div className="space-y-1">
-                <Label htmlFor="gross-input" className="font-bold text-base flex items-center gap-1.5">
-                  <IndianRupee className="w-4 h-4 text-emerald-600" />
-                  Monthly Gross Salary (CTC)
-                </Label>
-                <p className="text-xs text-muted-foreground">Fixed monthly cost-to-company before deductions</p>
+            {/* Top Base Input: Daily/Hourly Rate for Wagers OR Monthly Gross for Monthly Staff */}
+            {isWager ? (
+              <div className="p-4 bg-amber-50/70 dark:bg-amber-950/25 rounded-xl border border-amber-200 dark:border-amber-900 flex flex-col sm:flex-row gap-4 sm:items-center justify-between">
+                <div className="space-y-1">
+                  <Label htmlFor="wager-rate-input" className="font-bold text-base flex items-center gap-1.5 text-amber-900 dark:text-amber-200">
+                    <IndianRupee className="w-4 h-4 text-amber-600" />
+                    {isDailyWager ? "Daily Wage Rate (₹ / day)" : "Hourly Wage Rate (₹ / hr)"}
+                  </Label>
+                  <p className="text-xs text-amber-800/80 dark:text-amber-300/80">
+                    Synced with Employee Profile — changing here updates the Employee page too.
+                  </p>
+                </div>
+                <div className="relative w-full sm:w-56">
+                  <span className="absolute left-3 top-2.5 text-muted-foreground font-semibold">₹</span>
+                  <Input
+                    id="wager-rate-input"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    className="pl-8 text-lg font-bold bg-white dark:bg-slate-900"
+                    value={wagerRate || ""}
+                    onChange={(e) => setWagerRate(Number(e.target.value))}
+                    placeholder={isDailyWager ? "e.g. 500" : "e.g. 75"}
+                  />
+                </div>
               </div>
-              <div className="relative w-full sm:w-56">
-                <span className="absolute left-3 top-2.5 text-muted-foreground font-semibold">₹</span>
-                <Input
-                  id="gross-input"
-                  type="number"
-                  min="0"
-                  step="500"
-                  className="pl-8 text-lg font-bold"
-                  value={form.monthly_gross || ""}
-                  onChange={(e) => handleGrossChange(Number(e.target.value))}
-                  placeholder="e.g. 50000"
-                />
+            ) : (
+              <div className="p-4 bg-slate-50 dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row gap-4 sm:items-center justify-between">
+                <div className="space-y-1">
+                  <Label htmlFor="gross-input" className="font-bold text-base flex items-center gap-1.5">
+                    <IndianRupee className="w-4 h-4 text-emerald-600" />
+                    Monthly Gross Salary (CTC)
+                  </Label>
+                  <p className="text-xs text-muted-foreground">Fixed monthly cost-to-company before deductions</p>
+                </div>
+                <div className="relative w-full sm:w-56">
+                  <span className="absolute left-3 top-2.5 text-muted-foreground font-semibold">₹</span>
+                  <Input
+                    id="gross-input"
+                    type="number"
+                    min="0"
+                    step="500"
+                    className="pl-8 text-lg font-bold"
+                    value={form.monthly_gross || ""}
+                    onChange={(e) => handleGrossChange(Number(e.target.value))}
+                    placeholder="e.g. 50000"
+                  />
+                </div>
               </div>
-            </div>
+            )}
 
             <Tabs defaultValue="earnings" className="w-full">
               <TabsList className="grid grid-cols-3 w-full">
@@ -242,8 +331,77 @@ export function SalaryStructureDialog({
                 </TabsTrigger>
               </TabsList>
 
-              {/* TAB 1: Earnings & Allowances */}
+              {/* TAB 1: Earnings & Allowances (or Wager Paid Days, Overtime & Holiday Config) */}
               <TabsContent value="earnings" className="space-y-4 pt-2">
+                {isWager ? (
+                  <div className="space-y-4">
+                    {/* Include Holidays in Total Paid Days */}
+                    <div className="p-4 rounded-xl border bg-card flex items-start justify-between gap-4">
+                      <div className="space-y-1">
+                        <Label htmlFor="wager-include-holidays" className="font-semibold text-sm cursor-pointer">
+                          Include Company Holidays in Total Paid Days
+                        </Label>
+                        <p className="text-xs text-muted-foreground">
+                          When enabled, company holidays &amp; weekly offs are added to paid days for daily wage salary calculation. When off, only worked days are paid.
+                        </p>
+                      </div>
+                      <Switch
+                        id="wager-include-holidays"
+                        checked={includeHolidaysInPay}
+                        onCheckedChange={setIncludeHolidaysInPay}
+                      />
+                    </div>
+
+                    {/* Overtime Rate Configuration */}
+                    <div className="p-4 rounded-xl border bg-card space-y-3">
+                      <div className="flex items-center justify-between">
+                        <div>
+                          <Label className="font-semibold text-sm flex items-center gap-1.5">
+                            <Clock className="w-4 h-4 text-amber-600" />
+                            Overtime Rate (₹ / hour)
+                          </Label>
+                          <p className="text-xs text-muted-foreground">
+                            Extra hours worked beyond standard shift are auto-calculated from Attendance Portal login &amp; logout.
+                          </p>
+                        </div>
+                        {isDailyWager && wagerRate > 0 && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-7 text-xs"
+                            onClick={() => {
+                              const shiftHrs = Number(form.standard_shift_hours || 9);
+                              handleFieldChange("overtime_rate_per_hour", +(wagerRate / shiftHrs).toFixed(2));
+                            }}
+                          >
+                            Auto ({formatCurrency(+(wagerRate / (Number(form.standard_shift_hours || 9))).toFixed(2), currency)}/h)
+                          </Button>
+                        )}
+                      </div>
+                      <div className="relative w-full sm:w-56">
+                        <span className="absolute left-3 top-2 text-xs text-muted-foreground">₹</span>
+                        <Input
+                          type="number"
+                          min="0"
+                          step="1"
+                          className="pl-7 h-9 text-sm font-semibold"
+                          value={form.overtime_rate_per_hour || ""}
+                          onChange={(e) => handleFieldChange("overtime_rate_per_hour", Number(e.target.value))}
+                          placeholder="e.g. 60"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="p-3.5 rounded-xl border border-blue-200 bg-blue-50/60 dark:bg-blue-950/30 dark:border-blue-900 text-xs text-blue-900 dark:text-blue-200 space-y-1">
+                      <p className="font-semibold">Automatic Overtime &amp; Zero Default Deductions</p>
+                      <p className="text-blue-800/90 dark:text-blue-300/90">
+                        • Overtime is automatically calculated from Attendance Portal check-in / check-out logs.<br />
+                        • All statutory deductions (PF, ESIC, PT, TDS) remain <strong>₹0</strong> by default for daily/hourly wagers.
+                      </p>
+                    </div>
+                  </div>
+                ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   
                   {/* Basic Salary */}
@@ -483,10 +641,19 @@ export function SalaryStructureDialog({
                   </div>
 
                 </div>
+                )}
               </TabsContent>
 
               {/* TAB 2: Deductions & Statutory */}
               <TabsContent value="deductions" className="space-y-4 pt-2">
+                {isWager ? (
+                  <div className="p-4 rounded-xl border border-amber-200 bg-amber-50/70 dark:bg-amber-950/30 dark:border-amber-900 text-sm text-amber-900 dark:text-amber-200 space-y-1">
+                    <p className="font-semibold">No Deductions Applicable for Daily / Hourly Wagers</p>
+                    <p className="text-xs text-amber-800/90 dark:text-amber-300/90">
+                      PF, ESIC, Professional Tax (PT), TDS, and statutory deductions are automatically disabled for daily and hourly wage staff.
+                    </p>
+                  </div>
+                ) : (
                 <div className="space-y-3">
                   
                   {/* PF Rule */}
@@ -721,6 +888,7 @@ export function SalaryStructureDialog({
                   </div>
 
                 </div>
+                )}
               </TabsContent>
 
               {/* TAB 3: Employee Signature */}
@@ -800,12 +968,62 @@ export function SalaryStructureDialog({
             <Card className="border-blue-200 dark:border-blue-900 bg-slate-50/50 dark:bg-slate-900/50 shadow-sm sticky top-4">
               <CardContent className="p-4 space-y-4">
                 <div className="flex items-center justify-between border-b pb-3">
-                  <h3 className="font-bold text-sm text-foreground">Monthly Salary Preview</h3>
+                  <h3 className="font-bold text-sm text-foreground">
+                    {isWager ? "Wage Structure Preview" : "Monthly Salary Preview"}
+                  </h3>
                   <Badge variant="outline" className="text-xs font-semibold bg-emerald-50 text-emerald-700 border-emerald-200">
                     Live Calculation
                   </Badge>
                 </div>
 
+                {isWager ? (
+                  <>
+                    <div className="space-y-2 text-xs">
+                      <div className="flex justify-between py-1">
+                        <span className="text-muted-foreground">{isDailyWager ? "Daily Wage Rate:" : "Hourly Wage Rate:"}</span>
+                        <span className="font-bold text-foreground">
+                          {formatCurrency(wagerRate, currency)}{isDailyWager ? " / day" : " / hr"}
+                        </span>
+                      </div>
+                      <div className="flex justify-between py-1 border-t">
+                        <span className="text-muted-foreground">Overtime Rate:</span>
+                        <span className="font-semibold text-amber-700">
+                          {formatCurrency(form.overtime_rate_per_hour || 0, currency)} / hr
+                        </span>
+                      </div>
+                      <div className="flex justify-between py-1 border-t">
+                        <span className="text-muted-foreground">Holidays in Paid Days:</span>
+                        <span className="font-semibold">
+                          {includeHolidaysInPay ? "Included" : "Not Included"}
+                        </span>
+                      </div>
+                      <div className="flex justify-between py-1 border-t text-emerald-700 dark:text-emerald-400">
+                        <span>Default Deductions:</span>
+                        <span className="font-bold">₹0.00</span>
+                      </div>
+                    </div>
+
+                    <div className="p-3 bg-emerald-50 dark:bg-emerald-950/40 rounded-xl border border-emerald-200 dark:border-emerald-800 text-center space-y-1">
+                      <p className="text-[11px] font-semibold text-emerald-800 dark:text-emerald-300 uppercase tracking-wider">
+                        {isDailyWager
+                          ? (includeHolidaysInPay ? "Est. 30-Day Base Pay (26 + 4 Holidays)" : "Est. 26-Day Base Pay")
+                          : (includeHolidaysInPay ? "Est. 240-Hr Base Pay (Incl. Holidays)" : "Est. 208-Hr Base Pay")}
+                      </p>
+                      <p className="text-2xl font-black text-emerald-700 dark:text-emerald-400">
+                        {formatCurrency(
+                          isDailyWager
+                            ? wagerRate * (includeHolidaysInPay ? 30 : 26)
+                            : wagerRate * (includeHolidaysInPay ? 240 : 208),
+                          currency
+                        )}
+                      </p>
+                      <p className="text-[10px] text-muted-foreground">
+                        Actual payout = Worked days {includeHolidaysInPay ? "+ Holidays " : ""}+ Auto Overtime
+                      </p>
+                    </div>
+                  </>
+                ) : (
+                <>
                 <div className="space-y-2 text-xs">
                   <div className="flex justify-between py-1">
                     <span className="text-muted-foreground">Gross Monthly CTC:</span>
@@ -918,6 +1136,8 @@ export function SalaryStructureDialog({
                     When calculating payroll for a custom period (e.g. 21st to 20th), unapproved leaves / loss of pay (LOP) will automatically deduct from these earnings proportionately.
                   </p>
                 </div>
+                </>
+                )}
               </CardContent>
             </Card>
           </div>

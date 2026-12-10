@@ -378,10 +378,18 @@ export function resolveOrgModuleAccess(
       ? Number(prefs.expense_employee_limit)
       : Number(featureStore?.expenseEmployeeLimit ?? 0);
 
+  const taskNotExpired =
+    !prefs.task_management_expires_at ||
+    new Date(prefs.task_management_expires_at).getTime() > Date.now();
+
+  const expenseNotExpired =
+    !prefs.expense_management_expires_at ||
+    new Date(prefs.expense_management_expires_at).getTime() > Date.now();
+
   return {
-    isTaskEnabled: taskEnabledFlag && taskLimit > 0,
+    isTaskEnabled: taskEnabledFlag && taskLimit > 0 && taskNotExpired,
     taskLimit,
-    isExpenseEnabled: expenseEnabledFlag && expenseLimit > 0,
+    isExpenseEnabled: expenseEnabledFlag && expenseLimit > 0 && expenseNotExpired,
     expenseLimit,
   };
 }

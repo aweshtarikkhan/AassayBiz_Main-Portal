@@ -46,6 +46,7 @@ export default function CRMIntegrationsPage() {
   const [jdActive, setJdActive] = useState(false);
 
   // Meta (Facebook & Instagram) Integration State
+  const META_API_BASE = import.meta.env.VITE_WHATSAPP_SERVICE_URL || "https://aassaybiz.com/api";
   const [metaPages, setMetaPages] = useState<any[]>([]);
   const [metaLoading, setMetaLoading] = useState(false);
   const [metaModalOpen, setMetaModalOpen] = useState(false);
@@ -54,6 +55,10 @@ export default function CRMIntegrationsPage() {
   const [metaAccessToken, setMetaAccessToken] = useState("");
   const [metaConnecting, setMetaConnecting] = useState(false);
   const [metaTestingLead, setMetaTestingLead] = useState(false);
+  const [syncingPageId, setSyncingPageId] = useState<string | null>(null);
+  const [oauthPages, setOauthPages] = useState<{ id: string; name: string; category?: string; access_token: string }[]>([]);
+  const [oauthLoading, setOauthLoading] = useState(false);
+  const [showManualMetaForm, setShowManualMetaForm] = useState(false);
   const [showMetaToken, setShowMetaToken] = useState(false);
   const [guideOpen, setGuideOpen] = useState<"indiamart" | "justdial" | "meta" | null>(null);
 
@@ -162,11 +167,97 @@ export default function CRMIntegrationsPage() {
   };
 
   // --- META (FACEBOOK & INSTAGRAM) ACTIONS ---
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      if (!event.data || typeof event.data !== "object") return;
+      if (event.data.type === "META_OAUTH_PAGES") {
+        setOauthLoading(false);
+        const pages = Array.isArray(event.data.pages) ? event.data.pages : [];
+        setOauthPages(pages);
+        setMetaModalOpen(true);
+        if (pages.length === 0) {
+          toast.error("No Facebook Pages found on this account. Make sure you are an Admin of a Facebook Page.");
+        } else {
+          toast.success(`Found ${pages.length} Facebook Page${pages.length > 1 ? "s" : ""}! Click Connect below.`);
+        }
+      } else if (event.data.type === "META_OAUTH_ERROR") {
+        setOauthLoading(false);
+        toast.error(event.data.error || "Facebook login failed");
+      }
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, []);
+
+  const handleStartFacebookOAuth = () => {
+    if (!org?.id) return;
+    setOauthLoading(true);
+    const width = 600;
+    const height = 700;
+    const left = window.screenX + (window.outerWidth - width) / 2;
+    const top = window.screenY + (window.outerHeight - height) / 2;
+    const url = `${META_API_BASE}/meta/oauth/start?org_id=${encodeURIComponent(org.id)}&origin=${encodeURIComponent(window.location.origin)}`;
+    const popup = window.open(
+      url,
+      "assaybiz_fb_oauth",
+      `width=${width},height=${height},left=${left},top=${top},scrollbars=yes`
+    );
+    if (!popup) {
+      setOauthLoading(false);
+      toast.error("Popup blocked! Please allow popups for this site and try again.");
+    }
+  };
+
+  const handleConnectOAuthPage = async (page: { id: string; name: string; access_token: string }) => {
+    if (!org?.id) return;
+    setMetaConnecting(true);
+    try {
+      const res = await fetch(`${META_API_BASE}/meta/connect-page`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          orgId: org.id,
+          pageId: page.id,
+          pageName: page.name,
+          accessToken: page.access_token,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || json.error) throw new Error(json.error || "Failed to connect page");
+      toast.success(json.message || `Connected "${page.name}"! Leads will now sync automatically.`);
+      setOauthPages((prev) => prev.filter((p) => p.id !== page.id));
+      loadMetaIntegrations();
+    } catch (e: any) {
+      toast.error(e.message || "Failed to connect Facebook Page");
+    } finally {
+      setMetaConnecting(false);
+    }
+  };
+
+  const handleSyncMetaLeads = async (pageId: string) => {
+    if (!org?.id) return;
+    setSyncingPageId(pageId);
+    try {
+      const res = await fetch(`${META_API_BASE}/meta/sync-leads`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ orgId: org.id, pageId }),
+      });
+      const json = await res.json();
+      if (!res.ok || json.error) throw new Error(json.error || "Failed to sync leads");
+      toast.success(json.message || "Leads synced!");
+    } catch (e: any) {
+      toast.error(e.message || "Failed to sync leads");
+    } finally {
+      setSyncingPageId(null);
+    }
+  };
+
   const loadMetaIntegrations = async () => {
     if (!org?.id) return;
     try {
       setMetaLoading(true);
-      const res = await fetch(`https://aassaybiz.com/api/meta/status?org_id=${org.id}`);
+      const res = await fetch(`${META_API_BASE}/meta/status?org_id=${org.id}`);
       const json = await res.json();
       if (json.success && Array.isArray(json.pages)) {
         setMetaPages(json.pages);
@@ -185,7 +276,7 @@ export default function CRMIntegrationsPage() {
     }
     setMetaConnecting(true);
     try {
-      const res = await fetch("https://aassaybiz.com/api/meta/connect-page", {
+      const res = await fetch(`${META_API_BASE}/meta/connect-page`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -215,7 +306,7 @@ export default function CRMIntegrationsPage() {
   const handleDisconnectMetaPage = async (pageId: string) => {
     if (!confirm("Are you sure you want to disconnect this Facebook Page from syncing leads?")) return;
     try {
-      const res = await fetch("https://aassaybiz.com/api/meta/disconnect-page", {
+      const res = await fetch(`${META_API_BASE}/meta/disconnect-page`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ orgId: org!.id, pageId })
@@ -235,7 +326,7 @@ export default function CRMIntegrationsPage() {
   const handleTestMetaLead = async (pageId?: string) => {
     setMetaTestingLead(true);
     try {
-      const res = await fetch("https://aassaybiz.com/api/meta/test-lead", {
+      const res = await fetch(`${META_API_BASE}/meta/test-lead`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ orgId: org!.id, pageId })
@@ -652,11 +743,17 @@ app.post("/webhook/assaybiz", express.raw({ type: "application/json" }), (req, r
                   <div className="p-4 rounded-xl border border-indigo-100 bg-white/80 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
                     <div className="space-y-0.5">
                       <p className="text-sm font-semibold text-slate-800">No Facebook Page connected yet</p>
-                      <p className="text-xs text-slate-500">Connect using your Page ID & Page Access Token, or via Facebook Login.</p>
+                      <p className="text-xs text-slate-500">Log in with Facebook to select your Page and automatically capture all Lead Ads into CRM.</p>
                     </div>
-                    <Button onClick={() => setMetaModalOpen(true)} className="bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs shrink-0 text-xs h-9 px-4 rounded-xl">
-                      <Facebook className="w-4 h-4 mr-1.5" /> Connect Facebook Page
-                    </Button>
+                    <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                      <Button onClick={handleStartFacebookOAuth} disabled={oauthLoading} className="bg-[#1877F2] hover:bg-[#166FE5] text-white shadow-xs text-xs h-9 px-4 rounded-xl">
+                        {oauthLoading ? <RefreshCcw className="w-4 h-4 mr-1.5 animate-spin" /> : <Facebook className="w-4 h-4 mr-1.5" />}
+                        {oauthLoading ? "Connecting..." : "Connect with Facebook"}
+                      </Button>
+                      <Button variant="outline" onClick={() => { setShowManualMetaForm(true); setMetaModalOpen(true); }} className="text-xs h-9 px-3 rounded-xl border-indigo-200 text-indigo-700">
+                        Manual Token
+                      </Button>
+                    </div>
                   </div>
                 ) : (
                   <div className="space-y-3">
@@ -680,7 +777,18 @@ app.post("/webhook/assaybiz", express.raw({ type: "application/json" }), (req, r
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-2 shrink-0">
+                        <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={syncingPageId === page.page_id}
+                            onClick={() => handleSyncMetaLeads(page.page_id)}
+                            className="h-8 text-xs border-emerald-200 text-emerald-700 bg-emerald-50/50 hover:bg-emerald-50"
+                          >
+                            <RefreshCcw className={`w-3.5 h-3.5 mr-1.5 ${syncingPageId === page.page_id ? "animate-spin" : ""}`} />
+                            {syncingPageId === page.page_id ? "Syncing..." : "Sync Leads Now"}
+                          </Button>
+
                           <Button
                             variant="outline"
                             size="sm"
@@ -1583,80 +1691,140 @@ app.post("/webhook/assaybiz", express.raw({ type: "application/json" }), (req, r
           </DialogHeader>
 
           <div className="space-y-4 py-2">
-            <div>
-              <Label htmlFor="meta-page-id" className="text-xs font-semibold text-slate-700">
-                Facebook Page ID <span className="text-red-500">*</span>
-              </Label>
-              <Input
-                id="meta-page-id"
-                placeholder="e.g. 102938475612345"
-                value={metaPageId}
-                onChange={(e) => setMetaPageId(e.target.value)}
-                className="mt-1 bg-white font-mono text-xs"
-              />
-              <p className="text-[11px] text-slate-400 mt-1">Found in your Facebook Page &gt; About &gt; Page Transparency / Details.</p>
-            </div>
-
-            <div>
-              <Label htmlFor="meta-page-name" className="text-xs font-semibold text-slate-700">
-                Page Display Name (Optional)
-              </Label>
-              <Input
-                id="meta-page-name"
-                placeholder="e.g. My Business Brand"
-                value={metaPageName}
-                onChange={(e) => setMetaPageName(e.target.value)}
-                className="mt-1 bg-white text-xs"
-              />
-            </div>
-
-            <div>
-              <Label htmlFor="meta-token" className="text-xs font-semibold text-slate-700">
-                Page Access Token (Permanent / Long-Lived) <span className="text-red-500">*</span>
-              </Label>
-              <div className="relative mt-1">
-                <Input
-                  id="meta-token"
-                  type={showMetaToken ? "text" : "password"}
-                  placeholder="EAA..."
-                  value={metaAccessToken}
-                  onChange={(e) => setMetaAccessToken(e.target.value)}
-                  className="bg-white font-mono text-xs pr-10"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowMetaToken(!showMetaToken)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
-                >
-                  {showMetaToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
+            {/* 1-Click Facebook OAuth Login */}
+            <div className="p-3.5 rounded-xl border border-blue-200 bg-blue-50/60 flex items-center justify-between gap-3">
+              <div>
+                <p className="text-xs font-bold text-slate-900">1-Click Connect with Facebook</p>
+                <p className="text-[11px] text-slate-600">Sign in to Facebook and pick your Business Page(s) automatically.</p>
               </div>
-              <p className="text-[11px] text-slate-400 mt-1">Generated via Meta Business Suite System Users or Graph API Explorer.</p>
+              <Button
+                type="button"
+                size="sm"
+                onClick={handleStartFacebookOAuth}
+                disabled={oauthLoading}
+                className="bg-[#1877F2] hover:bg-[#166FE5] text-white text-xs shrink-0"
+              >
+                {oauthLoading ? <RefreshCcw className="w-3.5 h-3.5 mr-1.5 animate-spin" /> : <Facebook className="w-3.5 h-3.5 mr-1.5" />}
+                {oauthLoading ? "Waiting..." : "Login with Facebook"}
+              </Button>
             </div>
 
-            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 text-xs text-slate-600 space-y-1.5">
-              <span className="font-semibold text-slate-800 block text-[11px]">💡 Where to get your Page Access Token?</span>
-              <ol className="list-decimal pl-4 space-y-1 text-[11px] text-slate-500">
-                <li>Go to <strong>developers.facebook.com/tools/explorer</strong>.</li>
-                <li>Select your App, then under <em>User or Page</em> select your <strong>Facebook Page</strong>.</li>
-                <li>Ensure permissions <code>leads_retrieval</code> and <code>pages_manage_ads</code> are added.</li>
-                <li>Click <strong>Generate Access Token</strong> and copy the token here.</li>
-              </ol>
-            </div>
+            {/* OAuth Discovered Pages List */}
+            {oauthPages.length > 0 && (
+              <div className="space-y-2">
+                <Label className="text-xs font-bold text-slate-700 uppercase tracking-wider">
+                  Your Facebook Pages ({oauthPages.length})
+                </Label>
+                <div className="space-y-2 max-h-48 overflow-y-auto">
+                  {oauthPages.map((p) => (
+                    <div key={p.id} className="p-2.5 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-slate-900 truncate">{p.name}</p>
+                        <p className="text-[11px] text-slate-500 font-mono">ID: {p.id}</p>
+                      </div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={metaConnecting}
+                        onClick={() => handleConnectOAuthPage(p)}
+                        className="h-7 text-xs bg-emerald-600 hover:bg-emerald-700 text-white shrink-0"
+                      >
+                        Connect
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setShowManualMetaForm(!showManualMetaForm)}
+              className="text-[11px] font-semibold text-indigo-600 hover:underline"
+            >
+              {showManualMetaForm ? "Hide manual Page ID & Token form" : "Or connect manually using Page ID & Access Token"}
+            </button>
+
+            {showManualMetaForm && (
+              <div className="space-y-3 pt-1 border-t">
+                <div>
+                  <Label htmlFor="meta-page-id" className="text-xs font-semibold text-slate-700">
+                    Facebook Page ID <span className="text-red-500">*</span>
+                  </Label>
+                  <Input
+                    id="meta-page-id"
+                    placeholder="e.g. 102938475612345"
+                    value={metaPageId}
+                    onChange={(e) => setMetaPageId(e.target.value)}
+                    className="mt-1 bg-white font-mono text-xs"
+                  />
+                  <p className="text-[11px] text-slate-400 mt-1">Found in your Facebook Page &gt; About &gt; Page Transparency / Details.</p>
+                </div>
+
+                <div>
+                  <Label htmlFor="meta-page-name" className="text-xs font-semibold text-slate-700">
+                    Page Display Name (Optional)
+                  </Label>
+                  <Input
+                    id="meta-page-name"
+                    placeholder="e.g. My Business Brand"
+                    value={metaPageName}
+                    onChange={(e) => setMetaPageName(e.target.value)}
+                    className="mt-1 bg-white text-xs"
+                  />
+                </div>
+
+                <div>
+                  <Label htmlFor="meta-token" className="text-xs font-semibold text-slate-700">
+                    Page Access Token (Permanent / Long-Lived) <span className="text-red-500">*</span>
+                  </Label>
+                  <div className="relative mt-1">
+                    <Input
+                      id="meta-token"
+                      type={showMetaToken ? "text" : "password"}
+                      placeholder="EAA..."
+                      value={metaAccessToken}
+                      onChange={(e) => setMetaAccessToken(e.target.value)}
+                      className="bg-white font-mono text-xs pr-10"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowMetaToken(!showMetaToken)}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                    >
+                      {showMetaToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                  <p className="text-[11px] text-slate-400 mt-1">Generated via Meta Business Suite System Users or Graph API Explorer.</p>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 text-xs text-slate-600 space-y-1.5">
+                  <span className="font-semibold text-slate-800 block text-[11px]">💡 Where to get your Page Access Token?</span>
+                  <ol className="list-decimal pl-4 space-y-1 text-[11px] text-slate-500">
+                    <li>Go to <strong>developers.facebook.com/tools/explorer</strong>.</li>
+                    <li>Select your App, then under <em>User or Page</em> select your <strong>Facebook Page</strong>.</li>
+                    <li>Ensure permissions <code>leads_retrieval</code> and <code>pages_manage_ads</code> are added.</li>
+                    <li>Click <strong>Generate Access Token</strong> and copy the token here.</li>
+                  </ol>
+                </div>
+              </div>
+            )}
           </div>
 
           <DialogFooter className="gap-2 sm:gap-0 pt-2">
             <Button variant="outline" onClick={() => setMetaModalOpen(false)} disabled={metaConnecting}>
-              Cancel
+              Close
             </Button>
-            <Button
-              onClick={handleConnectMetaPage}
-              disabled={metaConnecting || !metaPageId.trim() || !metaAccessToken.trim()}
-              className="bg-indigo-600 hover:bg-indigo-700 text-white"
-            >
-              {metaConnecting ? <RefreshCcw className="w-4 h-4 mr-2 animate-spin" /> : <Check className="w-4 h-4 mr-2" />}
-              Verify & Connect Page
-            </Button>
+            {showManualMetaForm && (
+              <Button
+                onClick={handleConnectMetaPage}
+                disabled={metaConnecting || !metaPageId.trim() || !metaAccessToken.trim()}
+                className="bg-indigo-600 hover:bg-indigo-700 text-white"
+              >
+                {metaConnecting ? <RefreshCcw className="w-4 h-4 mr-2 animate-spin" /> : <Check className="w-4 h-4 mr-2" />}
+                Verify & Connect Page
+              </Button>
+            )}
           </DialogFooter>
         </DialogContent>
       </Dialog>

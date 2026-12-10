@@ -37,3 +37,42 @@ export function getPasswordPolicyError(password: string): string | null {
 
   return `Password must include ${missing.join(", ")}.`;
 }
+
+export function generateStrongPassword(length = 12): string {
+  const upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+  const lower = "abcdefghijkmnopqrstuvwxyz";
+  const digits = "23456789";
+  const special = "!@#$%^&*";
+  const all = upper + lower + digits + special;
+
+  const randIndex = (max: number) => {
+    if (typeof crypto !== "undefined" && crypto.getRandomValues) {
+      const arr = new Uint32Array(1);
+      crypto.getRandomValues(arr);
+      return arr[0] % max;
+    }
+    return Math.floor(Math.random() * max);
+  };
+
+  const chars: string[] = [
+    upper[randIndex(upper.length)],
+    upper[randIndex(upper.length)],
+    lower[randIndex(lower.length)],
+    lower[randIndex(lower.length)],
+    digits[randIndex(digits.length)],
+    digits[randIndex(digits.length)],
+    special[randIndex(special.length)],
+    special[randIndex(special.length)],
+  ];
+
+  while (chars.length < length) {
+    chars.push(all[randIndex(all.length)]);
+  }
+
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = randIndex(i + 1);
+    [chars[i], chars[j]] = [chars[j], chars[i]];
+  }
+
+  return chars.join("");
+}

@@ -20,6 +20,11 @@ export interface SalaryStructure {
   standard_shift_hours: number;    // default 9 hours
   overtime_rate_type?: 'fixed' | 'auto_calculated';
 
+  // Daily / Hourly Wager settings
+  daily_rate?: number;
+  hourly_rate?: number;
+  include_holidays_in_pay?: boolean;
+
   // Deductions
   pf_applicable: boolean;
   pf_percent?: number; // default 12%
@@ -210,6 +215,58 @@ export interface OvertimeDayBreakdown {
   overtime_hours: number;
 }
 
+export type SandwichLeaveMode = 'never' | 'both_sides' | 'either_side';
+
+export interface PayrollRuleProfile {
+  id: string;
+  name: string;
+  half_day_grace_count: number;    // free half-days/month with no deduction (default 0)
+  half_day_deduction_days: number; // e.g. 0.5 (default), 1 (full day), 0 (none)
+  late_grace_count: number;        // free lates/month before deduction starts
+  late_deduction_mode: 'none' | 'per_n_lates' | 'per_late_day' | 'fixed_amount';
+  late_every_n: number;            // used when mode === 'per_n_lates'
+  late_deduct_days: number;        // days deducted per N lates or per late
+  late_fixed_amount: number;       // INR deducted per excess late when mode === 'fixed_amount'
+  sandwich_mode: SandwichLeaveMode;
+  sandwich_include_paid_leaves: boolean;
+}
+
+export interface PayrollRulesConfig {
+  default_rule: PayrollRuleProfile;
+  custom_rules: PayrollRuleProfile[];
+  employee_rule_map: Record<string, string>; // employee_id -> rule_id
+}
+
+export const DEFAULT_PAYROLL_RULE: PayrollRuleProfile = {
+  id: 'default',
+  name: 'Company Standard Rule',
+  half_day_grace_count: 0,
+  half_day_deduction_days: 0.5,
+  late_grace_count: 3,
+  late_deduction_mode: 'none',
+  late_every_n: 3,
+  late_deduct_days: 0.5,
+  late_fixed_amount: 0,
+  sandwich_mode: 'never',
+  sandwich_include_paid_leaves: true,
+};
+
+export const DEFAULT_PAYROLL_RULES_CONFIG: PayrollRulesConfig = {
+  default_rule: { ...DEFAULT_PAYROLL_RULE },
+  custom_rules: [],
+  employee_rule_map: {},
+};
+
+export function resolveEmployeePayrollRule(empId: string, config?: PayrollRulesConfig | null): PayrollRuleProfile {
+  if (!config) return DEFAULT_PAYROLL_RULE;
+  const mappedId = config.employee_rule_map?.[empId];
+  if (mappedId) {
+    const found = (config.custom_rules || []).find((r) => r.id === mappedId);
+    if (found) return { ...DEFAULT_PAYROLL_RULE, ...found };
+  }
+  return { ...DEFAULT_PAYROLL_RULE, ...(config.default_rule || {}) };
+}
+
 export interface CalculateSalaryParams {
   employees: any[];
   startDate: string; // 'YYYY-MM-DD'
@@ -220,6 +277,7 @@ export interface CalculateSalaryParams {
   weeklyOffs: number[];  // e.g. [0] for Sunday
   employeeShifts?: Record<string, string>; // empId -> shiftId
   shifts?: any[];        // list of shifts (to calculate start_time vs end_time)
+  payrollRules?: PayrollRulesConfig | null;
   overrides?: Record<string, {
     bonus?: number;
     overtime?: number;
@@ -236,6 +294,8 @@ export interface EmployeeCalculatedSalary {
   employee_name: string;
   employee_code?: string;
   designation?: string;
+  is_active?: boolean;
+  left_date?: string;
   pan?: string;
   bank_account?: string;
   bank_ifsc?: string;
@@ -252,6 +312,11 @@ export interface EmployeeCalculatedSalary {
   holidays_and_offs: number;
   payable_days: number;
   lop_days: number;
+  late_count?: number;
+  late_deduction_days?: number;
+  late_deduction_amount?: number;
+  sandwich_days?: number;
+  applied_rule_name?: string;
   
   // Base Salary Rate
   base_monthly_gross: number;
@@ -391,6 +456,7 @@ export function calculateEmployeeSalaryForPeriod({
   weeklyOffs = [0],
   employeeShifts = {},
   shifts = [],
+  payrollRules,
   overrides = {},
 }: CalculateSalaryParams): EmployeeCalculatedSalary[] {
   const start = parseISO(startDate);
@@ -400,17 +466,32 @@ export function calculateEmployeeSalaryForPeriod({
   if (totalDays <= 0) return [];
 
   // Build attendance lookup: empId|date -> full attendance log
+  // Note: `attendances` has `date` + clock_in_time/clock_out_time; `attendance` (HR Monthly Overview) has `attendance_date` + explicit HR status/override
   const attLogMap: Record<string, any> = {};
   (attendanceLogs || []).forEach((a) => {
     const d = a.date || a.attendance_date;
     if (d && a.employee_id) {
-      // If multiple records for same day, prioritize one with clock_out_time
       const key = `${a.employee_id}|${d}`;
-      if (!attLogMap[key] || (!attLogMap[key].clock_out_time && a.clock_out_time)) {
-        attLogMap[key] = { ...attLogMap[key], ...a };
+      const existing = attLogMap[key];
+      const isHrOverviewRow = !!a.attendance_date && !a.date;
+      if (!existing) {
+        attLogMap[key] = { ...a };
+      } else if (isHrOverviewRow) {
+        // Preserve clock timestamps from `attendances`, but let HR Monthly Overview status (`attendance`) override status when set
+        const hrStatus = a.override_status || a.status;
+        attLogMap[key] = {
+          ...existing,
+          ...(hrStatus ? { status: hrStatus, hr_override_applied: true } : {}),
+          ...(a.hr_note ? { hr_note: a.hr_note } : {}),
+          ...(a.notes ? { notes: a.notes } : {}),
+        };
       } else {
-        if (a.is_auto_clock_out) attLogMap[key].is_auto_clock_out = true;
-        if (a.clock_out_location) attLogMap[key].clock_out_location = a.clock_out_location;
+        if (!existing.clock_out_time && a.clock_out_time) {
+          attLogMap[key] = { ...existing, ...a, ...(existing.hr_override_applied ? { status: existing.status } : {}) };
+        } else {
+          if (a.is_auto_clock_out) existing.is_auto_clock_out = true;
+          if (a.clock_out_location) existing.clock_out_location = a.clock_out_location;
+        }
       }
     }
   });
@@ -437,16 +518,22 @@ export function calculateEmployeeSalaryForPeriod({
   return employees.map((emp) => {
     const struct = parseEmployeeSalaryStructure(emp);
     const empOverrides = overrides[emp.id] || {};
+    const rule = resolveEmployeePayrollRule(emp.id, payrollRules);
 
     let present = 0;
     let halfDays = 0;
     let paidLeaves = 0;
     let holidaysAndOffs = 0;
     let absent = 0;
+    let lateCount = 0;
+    let sandwichDays = 0;
 
     let auto_overtime_hours = 0;
     let overtime_days_count = 0;
     const overtime_breakdown: OvertimeDayBreakdown[] = [];
+
+    type DayCategory = 'off_or_holiday' | 'leave_or_absent' | 'paid_leave' | 'present';
+    const evaluatedDays: { ds: string; category: DayCategory }[] = [];
 
     // Find assigned shift duration in hours
     const empShiftId = employeeShifts[emp.id];
@@ -466,18 +553,29 @@ export function calculateEmployeeSalaryForPeriod({
       }
     }
 
+    const todayStr = format(new Date(), 'yyyy-MM-dd');
+    const empStartStr = (emp.joining_date || emp.created_at || '').slice(0, 10);
+    const empEndStr = emp.is_active === false
+      ? (emp.salary_structure?.left_date || emp.updated_at || todayStr).slice(0, 10)
+      : '';
+
     intervalDays.forEach((dayDate) => {
       const ds = format(dayDate, 'yyyy-MM-dd');
+      if (ds > todayStr) return; // Future dates are locked and never counted
+      if ((empStartStr && ds < empStartStr) || (empEndStr && ds > empEndStr)) return; // Outside employee's active employment window
+
       const isOff = weeklyOffs.includes(dayDate.getDay());
       const isHoliday = !!holMap[ds];
 
       if (leaveMap[`${emp.id}|${ds}`]) {
         paidLeaves++;
+        evaluatedDays.push({ ds, category: 'paid_leave' });
         return;
       }
 
       if (isOff || isHoliday) {
         holidaysAndOffs++;
+        evaluatedDays.push({ ds, category: 'off_or_holiday' });
         return;
       }
 
@@ -489,21 +587,30 @@ export function calculateEmployeeSalaryForPeriod({
 
       if (status && PRESENT_STATUSES.includes(status)) {
         present++;
+        evaluatedDays.push({ ds, category: 'present' });
       } else if (status === 'half_day' || status === 'half-day') {
         halfDays++;
+        evaluatedDays.push({ ds, category: 'present' });
       } else if (status === 'late') {
-        present++; // Late counts as present for salary calculation
+        present++; // Late counts as present before late-rule deductions
+        lateCount++;
+        evaluatedDays.push({ ds, category: 'present' });
       } else if (status && PAID_LEAVE_STATUSES.includes(status)) {
         paidLeaves++;
+        evaluatedDays.push({ ds, category: 'paid_leave' });
       } else if (status === 'holiday') {
         holidaysAndOffs++;
+        evaluatedDays.push({ ds, category: 'off_or_holiday' });
       } else if (status === 'absent' || status === 'lwp' || status === 'ncns') {
         absent++;
+        evaluatedDays.push({ ds, category: 'leave_or_absent' });
       } else if (log && log.clock_in_time) {
         // If has clock_in_time without explicit absent status
         present++;
+        evaluatedDays.push({ ds, category: 'present' });
       } else {
         absent++;
+        evaluatedDays.push({ ds, category: 'leave_or_absent' });
       }
 
       // --- AUTOMATIC OVERTIME CALCULATION ---
@@ -544,7 +651,69 @@ export function calculateEmployeeSalaryForPeriod({
       }
     });
 
-    const payableDays = +(present + (halfDays * 0.5) + paidLeaves + holidaysAndOffs).toFixed(2);
+    // --- SANDWICH LEAVE EVALUATION ---
+    if (rule.sandwich_mode !== 'never' && evaluatedDays.length > 0) {
+      const isLeaveTrigger = (cat: DayCategory) =>
+        cat === 'leave_or_absent' || (rule.sandwich_include_paid_leaves && cat === 'paid_leave');
+
+      let i = 0;
+      while (i < evaluatedDays.length) {
+        if (evaluatedDays[i].category === 'off_or_holiday') {
+          const blockStart = i;
+          while (i < evaluatedDays.length && evaluatedDays[i].category === 'off_or_holiday') {
+            i++;
+          }
+          const blockEnd = i - 1;
+          const prevDay = blockStart > 0 ? evaluatedDays[blockStart - 1] : null;
+          const nextDay = blockEnd + 1 < evaluatedDays.length ? evaluatedDays[blockEnd + 1] : null;
+          const leftIsLeave = prevDay ? isLeaveTrigger(prevDay.category) : false;
+          const rightIsLeave = nextDay ? isLeaveTrigger(nextDay.category) : false;
+
+          const shouldDeductBlock =
+            (rule.sandwich_mode === 'both_sides' && leftIsLeave && rightIsLeave) ||
+            (rule.sandwich_mode === 'either_side' && (leftIsLeave || rightIsLeave));
+
+          if (shouldDeductBlock) {
+            const count = blockEnd - blockStart + 1;
+            sandwichDays += count;
+            holidaysAndOffs = Math.max(0, holidaysAndOffs - count);
+            absent += count;
+          }
+        } else {
+          i++;
+        }
+      }
+    }
+
+    // --- HALF-DAY DEDUCTION RULE ---
+    const graceHalfDays = Math.max(0, Math.floor(Number(rule.half_day_grace_count ?? 0)));
+    const freeHalfDays = Math.min(halfDays, graceHalfDays);
+    const deductibleHalfDays = Math.max(0, halfDays - graceHalfDays);
+    const halfDayDeductFraction = Math.min(1, Math.max(0, Number(rule.half_day_deduction_days ?? 0.5)));
+    const halfDayPayCredit = +(freeHalfDays + deductibleHalfDays * (1 - halfDayDeductFraction)).toFixed(2);
+
+    // --- LATE COMING DEDUCTION RULE ---
+    const graceLates = Math.max(0, Math.floor(Number(rule.late_grace_count ?? 0)));
+    const excessLates = Math.max(0, lateCount - graceLates);
+    let lateDeductionDays = 0;
+    let lateDeductionAmount = 0;
+
+    if (excessLates > 0) {
+      if (rule.late_deduction_mode === 'per_n_lates') {
+        const everyN = Math.max(1, Math.floor(Number(rule.late_every_n || 3)));
+        const deductDaysPerUnit = Math.max(0, Number(rule.late_deduct_days ?? 0.5));
+        lateDeductionDays = +(Math.floor(excessLates / everyN) * deductDaysPerUnit).toFixed(2);
+      } else if (rule.late_deduction_mode === 'per_late_day') {
+        const deductDaysPerUnit = Math.max(0, Number(rule.late_deduct_days ?? 0.5));
+        lateDeductionDays = +(excessLates * deductDaysPerUnit).toFixed(2);
+      } else if (rule.late_deduction_mode === 'fixed_amount') {
+        const amtPerLate = Math.max(0, Number(rule.late_fixed_amount || 0));
+        lateDeductionAmount = +(excessLates * amtPerLate).toFixed(2);
+      }
+    }
+
+    const rawPayableDays = present + halfDayPayCredit + paidLeaves + holidaysAndOffs - lateDeductionDays;
+    const payableDays = +Math.max(0, rawPayableDays).toFixed(2);
     const lopDays = Math.max(0, +(totalDays - payableDays).toFixed(2));
     const prorationRatio = totalDays > 0 ? (payableDays / totalDays) : 0;
 
@@ -623,8 +792,8 @@ export function calculateEmployeeSalaryForPeriod({
     // 5. Loan / Advance Deduction
     const loan_deduction = Number(struct.loan_emi ?? 0);
 
-    // 6. Other custom deductions
-    const other_deductions = Number(empOverrides.other_deductions ?? struct.other_deductions ?? 0);
+    // 6. Other custom deductions (+ any fixed-amount late coming penalty)
+    const other_deductions = +(Number(empOverrides.other_deductions ?? struct.other_deductions ?? 0) + lateDeductionAmount).toFixed(2);
 
     const total_deductions = +(
       pf_employee +
@@ -692,6 +861,8 @@ export function calculateEmployeeSalaryForPeriod({
       employee_name: emp.name,
       employee_code: emp.employee_code || '',
       designation: emp.designation || '',
+      is_active: emp.is_active !== false,
+      left_date: emp.is_active === false ? (struct.left_date || emp.updated_at || '') : undefined,
       pan: emp.pan || '',
       bank_account: emp.bank_account || '',
       bank_ifsc: emp.bank_ifsc || '',
@@ -707,6 +878,11 @@ export function calculateEmployeeSalaryForPeriod({
       holidays_and_offs: holidaysAndOffs,
       payable_days: payableDays,
       lop_days: lopDays,
+      late_count: lateCount,
+      late_deduction_days: lateDeductionDays,
+      late_deduction_amount: lateDeductionAmount,
+      sandwich_days: sandwichDays,
+      applied_rule_name: rule.name,
       
       base_monthly_gross: baseMonthlyGross,
       per_day_salary: perDayRate,
@@ -762,6 +938,8 @@ export interface WagerCalculatedSalary {
   employee_name: string;
   employee_code?: string;
   designation?: string;
+  is_active?: boolean;
+  left_date?: string;
   phone?: string;
   wage_type: 'daily' | 'hourly';
   rate: number;
@@ -791,6 +969,8 @@ export interface CalculateWagersParams {
   startDate: string;
   endDate: string;
   attendanceLogs: any[];
+  holidays?: any[];
+  weeklyOffs?: number[];
   shifts?: any[];
   employeeShifts?: Record<string, string>;
   overrides?: Record<string, {
@@ -807,6 +987,8 @@ export function calculateWagerSalaryForPeriod({
   startDate,
   endDate,
   attendanceLogs,
+  holidays = [],
+  weeklyOffs = [0],
   shifts = [],
   employeeShifts = {},
   overrides = {},
@@ -817,17 +999,37 @@ export function calculateWagerSalaryForPeriod({
   const totalDaysInPeriod = intervalDays.length;
   if (totalDaysInPeriod <= 0) return [];
 
+  // Holiday lookup: date -> true
+  const holMap: Record<string, boolean> = {};
+  (holidays || []).forEach((h) => {
+    if (h.date) holMap[h.date] = true;
+  });
+
   // Build attendance lookup: empId|date -> log
   const attLogMap: Record<string, any> = {};
   (attendanceLogs || []).forEach((a) => {
     const d = a.date || a.attendance_date;
     if (d && a.employee_id) {
       const key = `${a.employee_id}|${d}`;
-      if (!attLogMap[key] || (!attLogMap[key].clock_out_time && a.clock_out_time)) {
-        attLogMap[key] = { ...attLogMap[key], ...a };
+      const existing = attLogMap[key];
+      const isHrOverviewRow = !!a.attendance_date && !a.date;
+      if (!existing) {
+        attLogMap[key] = { ...a };
+      } else if (isHrOverviewRow) {
+        const hrStatus = a.override_status || a.status;
+        attLogMap[key] = {
+          ...existing,
+          ...(hrStatus ? { status: hrStatus, hr_override_applied: true } : {}),
+          ...(a.hr_note ? { hr_note: a.hr_note } : {}),
+          ...(a.notes ? { notes: a.notes } : {}),
+        };
       } else {
-        if (a.is_auto_clock_out) attLogMap[key].is_auto_clock_out = true;
-        if (a.clock_out_location) attLogMap[key].clock_out_location = a.clock_out_location;
+        if (!existing.clock_out_time && a.clock_out_time) {
+          attLogMap[key] = { ...existing, ...a, ...(existing.hr_override_applied ? { status: existing.status } : {}) };
+        } else {
+          if (a.is_auto_clock_out) existing.is_auto_clock_out = true;
+          if (a.clock_out_location) existing.clock_out_location = a.clock_out_location;
+        }
       }
     }
   });
@@ -837,11 +1039,13 @@ export function calculateWagerSalaryForPeriod({
 
   return wagerEmps.map((emp) => {
     const wageType: 'daily' | 'hourly' = emp.wage_type === 'hourly' ? 'hourly' : 'daily';
+    const struct = parseEmployeeSalaryStructure(emp);
     const empOverride = overrides[emp.id] || {};
+    const includeHolidays = !!struct.include_holidays_in_pay;
 
     const defaultRate = wageType === 'daily' 
-      ? Number(emp.daily_rate || (emp.monthly_salary ? +(emp.monthly_salary / 26).toFixed(2) : 500))
-      : Number(emp.hourly_rate || (emp.monthly_salary ? +(emp.monthly_salary / (26 * 8)).toFixed(2) : 75));
+      ? Number(emp.daily_rate || struct.daily_rate || (emp.monthly_salary ? +(emp.monthly_salary / 26).toFixed(2) : 500))
+      : Number(emp.hourly_rate || struct.hourly_rate || (emp.monthly_salary ? +(emp.monthly_salary / (26 * 8)).toFixed(2) : 75));
 
     const rate = Number(empOverride.rate !== undefined ? empOverride.rate : defaultRate);
 
@@ -871,20 +1075,34 @@ export function calculateWagerSalaryForPeriod({
     let baseWageAmount = 0;
 
     const dayRecords: WagerDayRecord[] = [];
+    const todayStr = format(new Date(), 'yyyy-MM-dd');
+    const empStartStr = (emp.joining_date || emp.created_at || '').slice(0, 10);
+    const empEndStr = emp.is_active === false
+      ? (emp.salary_structure?.left_date || emp.updated_at || todayStr).slice(0, 10)
+      : '';
 
     intervalDays.forEach((dayDate) => {
       const ds = format(dayDate, 'yyyy-MM-dd');
+      if (ds > todayStr) return; // Future dates are locked and never counted
+      if ((empStartStr && ds < empStartStr) || (empEndStr && ds > empEndStr)) return; // Outside employee's active employment window
+
       const dayName = format(dayDate, 'EEE');
+      const isOff = weeklyOffs.includes(dayDate.getDay());
+      const isHoliday = !!holMap[ds];
       const log = attLogMap[`${emp.id}|${ds}`];
 
       let hoursWorked = 0;
       let regularHours = 0;
       let overtimeHours = 0;
       let dayAmount = 0;
-      let dayStatus = log?.status || 'absent';
+      let dayStatus = (isOff || isHoliday) ? 'holiday' : (log?.status || 'absent');
+
+      const NON_WORKED_STATUSES = ['absent', 'lwp', 'ncns', 'holiday'];
+      const isHolidayPaid = includeHolidays && wageType === 'daily' && dayStatus === 'holiday' && log?.status !== 'absent' && log?.status !== 'lwp' && log?.status !== 'ncns';
+      const isNonWorked = !isHolidayPaid && NON_WORKED_STATUSES.includes(String(dayStatus).toLowerCase());
 
       const isAuto = isAutoClockOut(log);
-      if (log?.clock_in_time && log?.clock_out_time) {
+      if (!isNonWorked && log?.clock_in_time && log?.clock_out_time) {
         try {
           if (isAuto) {
             // System Auto Logout: calculate only from login time to shift end, NO overtime
@@ -902,12 +1120,12 @@ export function calculateWagerSalaryForPeriod({
             hoursWorked = +diffHrs.toFixed(2);
           }
         } catch {}
-      } else if (log?.clock_in_time && !log?.clock_out_time) {
+      } else if (!isNonWorked && log?.clock_in_time && !log?.clock_out_time) {
         // If checked in only, assume standard hours or 8 hours
         hoursWorked = standardShiftHours;
       }
 
-      if (hoursWorked > 0 || dayStatus === 'present' || dayStatus === 'late' || dayStatus === 'half_day') {
+      if (!isNonWorked && (isHolidayPaid || hoursWorked > 0 || dayStatus === 'present' || dayStatus === 'late' || dayStatus === 'half_day' || dayStatus === 'wfh' || dayStatus === 'od' || dayStatus === 'on_duty')) {
         if (dayStatus === 'half_day') {
           daysWorked += 0.5;
           if (hoursWorked === 0) hoursWorked = +(standardShiftHours / 2).toFixed(2);
@@ -967,6 +1185,8 @@ export function calculateWagerSalaryForPeriod({
       employee_name: emp.name,
       employee_code: emp.employee_code || '',
       designation: emp.designation || '',
+      is_active: emp.is_active !== false,
+      left_date: emp.is_active === false ? (struct.left_date || emp.updated_at || '') : undefined,
       phone: emp.phone || '',
       wage_type: wageType,
       rate,

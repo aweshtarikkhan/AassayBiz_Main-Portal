@@ -288,57 +288,57 @@ export function AddonPurchaseGate({ module }: AddonPurchaseGateProps) {
     ? [
         {
           step: "1",
-          title: needsBasePlan ? "Activate Business HR + Task Slots" : "Purchase Employee Slots",
+          title: needsBasePlan ? "Activate Business HR + Slots" : "Select Employee Slots",
           desc: needsBasePlan
-            ? "Task Management requires Business HR (or Business Suite). Select your employee slots on the right — Business HR is automatically included and unlocks immediately after payment."
-            : "Select the number of employees who need Task Management access on the right and complete checkout.",
+            ? "Choose employee slots on the right — Business HR is auto-included."
+            : "Choose how many employees need access and proceed to checkout.",
         },
         {
           step: "2",
           title: "Assign Access to Staff",
-          desc: "Go to Business HR → Employees and turn ON 'Task Management Access' for your chosen staff members (up to your purchased slot limit).",
+          desc: "Enable Task Access for selected staff in Business HR → Employees.",
         },
         {
           step: "3",
           title: "Create & Track Tasks",
-          desc: "Create tasks with priority, due dates, and checklists from this page. Employees receive them instantly in their Attendance Portal and update progress in real time.",
+          desc: "Assign tasks with due dates; staff update progress live in Attendance Portal.",
         },
       ]
     : isExpense
       ? [
           {
             step: "1",
-            title: needsBasePlan ? "Activate Business HR + Expense Slots" : "Purchase Employee Slots",
+            title: needsBasePlan ? "Activate Business HR + Slots" : "Select Employee Slots",
             desc: needsBasePlan
-              ? "Expense Management requires Business HR (or Business Suite). Select your employee slots on the right — Business HR is automatically included and unlocks immediately after payment."
-              : "Select how many employees need Expense Claims access on the right and complete checkout.",
+              ? "Choose employee slots on the right — Business HR is auto-included."
+              : "Choose how many employees need access and proceed to checkout.",
           },
           {
             step: "2",
-            title: "Enable Access for Employees",
-            desc: "Go to Business HR → Employees and turn ON 'Expense Claims Access' for your field or traveling employees (up to your purchased slot limit).",
+            title: "Enable Access for Staff",
+            desc: "Turn on Expense Access for field staff in Business HR → Employees.",
           },
           {
             step: "3",
-            title: "Review, Approve & Settle Claims",
-            desc: "Employees submit local KM trips or outstation bills via the Attendance Portal. You review proofs, approve claims, and track settled payouts right here.",
+            title: "Review, Approve & Pay",
+            desc: "Verify KM logs and bills submitted by staff, approve, and settle payouts.",
           },
         ]
       : [
           {
             step: "1",
-            title: "Activate Business CRM (2 Free Sales Members)",
-            desc: "Business CRM includes 2 official Sales Team portal logins at no extra cost. Need more than 2? Add extra members anytime at just ₹99/month per member.",
+            title: "Activate Business CRM (2 Free Logins)",
+            desc: "Includes 2 free Sales Team logins; add more anytime at ₹99/month each.",
           },
           {
             step: "2",
             title: "Create Sales Executive Logins",
-            desc: "Once unlocked, add your sales team members with their email and password, and assign lead/pipeline permissions.",
+            desc: "Add sales executives with email, password, and pipeline permissions.",
           },
           {
             step: "3",
-            title: "Track Team Leads & Conversions",
-            desc: "Your sales team logs into the dedicated CRM Portal (crm.aassaybiz.com) to update leads, log calls, and close deals while you monitor performance here.",
+            title: "Track Leads & Conversions",
+            desc: "Staff log into crm.aassaybiz.com while you monitor performance here.",
           },
         ];
 
@@ -346,12 +346,12 @@ export function AddonPurchaseGate({ module }: AddonPurchaseGateProps) {
   const presets = isCrmTeam && needsBasePlan ? [2, 3, 5, 10, 25] : [1, 5, 10, 25, 50];
 
   return (
-    <div className="p-4 sm:p-8 max-w-5xl mx-auto space-y-6">
+    <div className="p-3 sm:p-5 max-w-5xl mx-auto space-y-4">
       {/* Top Status Banner */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white p-6 rounded-2xl shadow-lg border border-indigo-500/20">
-        <div className="flex items-start gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white px-5 py-3.5 rounded-xl shadow-md border border-indigo-500/20">
+        <div className="flex items-center gap-3.5">
           <div
-            className={`p-3.5 rounded-xl shrink-0 ${
+            className={`p-2.5 rounded-xl shrink-0 ${
               isTask
                 ? "bg-purple-500/20 text-purple-300 border border-purple-400/30"
                 : isExpense
@@ -360,16 +360,16 @@ export function AddonPurchaseGate({ module }: AddonPurchaseGateProps) {
             }`}
           >
             {isTask ? (
-              <CheckSquare className="w-7 h-7" />
+              <CheckSquare className="w-6 h-6" />
             ) : isExpense ? (
-              <Receipt className="w-7 h-7" />
+              <Receipt className="w-6 h-6" />
             ) : (
-              <Users className="w-7 h-7" />
+              <Users className="w-6 h-6" />
             )}
           </div>
           <div>
             <div className="flex items-center gap-2 flex-wrap">
-              <Badge variant="outline" className="bg-amber-500/20 text-amber-200 border-amber-400/40 text-xs font-semibold">
+              <Badge variant="outline" className="bg-amber-500/20 text-amber-200 border-amber-400/40 text-[11px] font-semibold">
                 <Lock className="w-3 h-3 mr-1" />{" "}
                 {isCrmTeam ? "Locked on Free Plan" : "Add-on Not Activated"}
               </Badge>
@@ -377,96 +377,89 @@ export function AddonPurchaseGate({ module }: AddonPurchaseGateProps) {
                 {isCrmTeam ? "0 Sales Team Slots Active" : "0 Employee Slots Active"}
               </span>
             </div>
-            <h1 className="text-2xl font-bold mt-2 !text-white">{title}</h1>
-            <p className="text-sm text-slate-300 mt-1">{subtitle}</p>
+            <h1 className="text-xl font-bold mt-1 !text-white">{title}</h1>
+            <p className="text-xs text-slate-300 mt-0.5">{subtitle}</p>
           </div>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Left: Purpose & How to use (Pure English) */}
-        <Card className="lg:col-span-7 border-border shadow-sm">
-          <CardHeader className="pb-3 border-b bg-muted/20">
-            <CardTitle className="text-lg flex items-center gap-2">
-              <HelpCircle className="w-5 h-5 text-primary" />
-              What is {moduleName} &amp; How to Use It?
-            </CardTitle>
-            <CardDescription>
-              {isCrmTeam
-                ? "Empower your sales executives with a dedicated CRM workspace"
-                : "Understand how this add-on empowers your Business HR workflow"}
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="pt-5 space-y-5">
-            {/* Purpose */}
-            <div className="p-4 rounded-xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200/70 dark:border-blue-800/40 space-y-1.5">
-              <div className="flex items-center gap-2 text-sm font-semibold text-blue-900 dark:text-blue-200">
-                <Info className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
-                <span>Why Use This Module?</span>
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+        {/* Left: Concise Overview & How It Works */}
+        <Card className="lg:col-span-7 border-border shadow-sm flex flex-col justify-between">
+          <div>
+            <CardHeader className="py-3 px-4 border-b bg-muted/20">
+              <CardTitle className="text-base flex items-center gap-2">
+                <HelpCircle className="w-4 h-4 text-primary" />
+                About {moduleName}
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="p-4 space-y-3">
+              {/* Purpose */}
+              <div className="p-3 rounded-xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200/70 dark:border-blue-800/40 space-y-1">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-blue-900 dark:text-blue-200">
+                  <Info className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                  <span>Why Use This Module?</span>
+                </div>
+                <p className="text-xs text-blue-800/90 dark:text-blue-300/90 leading-relaxed">
+                  {isTask
+                    ? "Assign daily tasks, priorities, and deadlines to staff. Employees see tasks in their Attendance Portal and update progress (Pending → In Progress → Completed) in real time."
+                    : isExpense
+                      ? "Digitize employee reimbursements—staff log local KM travel, outstation trips, and upload bills from their Attendance Portal while HR verifies, approves, and settles payouts here."
+                      : "Onboard sales executives with dedicated CRM Portal logins to manage leads, pipelines, and follow-ups without exposing full accounting or admin settings."}
+                </p>
               </div>
-              <p className="text-sm text-blue-800/90 dark:text-blue-300/90 leading-relaxed">
-                {isTask
-                  ? "This module lets HR and managers assign daily tasks, targets, and project deadlines directly to employees. Employees see their assigned tasks in real time on the Employee Attendance Portal, update progress (Pending → In Progress → Completed), and attach remarks—eliminating scattered WhatsApp messages or spreadsheets."
-                  : isExpense
-                    ? "This module digitizes your entire employee reimbursement process. Field staff and employees can log local travel (auto-calculated per KM), outstation trips, and miscellaneous expenses with bill photo uploads from their Attendance Portal. HR can verify receipts, approve/reject monthly batches, and mark payouts as settled."
-                    : "Sales Team lets you onboard dedicated sales executives with their own CRM Portal login credentials. Assign leads, manage sales pipelines, track follow-ups, and monitor individual conversion rates without exposing full company accounting or admin settings."}
-              </p>
-            </div>
 
-            {/* Prerequisite Notice if base plan is missing */}
-            {needsBasePlan && (
-              <div className="p-3.5 rounded-xl bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/40 flex items-start gap-2.5">
-                <AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
-                <div className="text-xs text-amber-900 dark:text-amber-200 leading-relaxed">
-                  {isCrmTeam ? (
-                    <>
-                      <strong>Business CRM Plan Required:</strong> Sales Team access is unlocked with{" "}
-                      <strong>Business CRM</strong> (or Business Suite). Business CRM is automatically included in your purchase and includes{" "}
-                      <strong>2 Sales Team members FREE</strong>. Additional members cost ₹{monthlyAddonRate}/month each.
-                    </>
-                  ) : (
-                    <>
-                      <strong>Business HR Plan Required:</strong> {moduleName} is an add-on that cannot be purchased standalone without{" "}
-                      <strong>Business HR</strong> (or Business Suite). <strong>Business HR</strong> is automatically included below so you can activate both seamlessly.
-                    </>
-                  )}
+              {/* Prerequisite Notice if base plan is missing */}
+              {needsBasePlan && (
+                <div className="px-3 py-2 rounded-xl bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/40 flex items-center gap-2">
+                  <AlertCircle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                  <p className="text-xs text-amber-900 dark:text-amber-200">
+                    {isCrmTeam ? (
+                      <>
+                        <strong>Business CRM Required:</strong> Auto-included with <strong>2 FREE Sales Team members</strong> (extra at ₹{monthlyAddonRate}/mo).
+                      </>
+                    ) : (
+                      <>
+                        <strong>Business HR Required:</strong> Auto-included below so you can activate both seamlessly.
+                      </>
+                    )}
+                  </p>
+                </div>
+              )}
+
+              {/* Step-by-step How it works */}
+              <div className="space-y-2">
+                <h3 className="text-xs font-bold text-foreground uppercase tracking-wider">
+                  How It Works
+                </h3>
+                <div className="space-y-2">
+                  {stepsList.map((item) => (
+                    <div key={item.step} className="flex items-start gap-2.5 p-2.5 rounded-lg border border-border/60 bg-card">
+                      <div className="w-6 h-6 rounded-full bg-primary/10 text-primary font-bold text-xs flex items-center justify-center shrink-0">
+                        {item.step}
+                      </div>
+                      <div>
+                        <p className="text-xs font-semibold text-foreground">{item.title}</p>
+                        <p className="text-[11px] text-muted-foreground leading-snug mt-0.5">{item.desc}</p>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               </div>
-            )}
-
-            {/* Step-by-step How it works */}
-            <div className="space-y-3">
-              <h3 className="text-sm font-bold text-foreground uppercase tracking-wider">
-                How It Works
-              </h3>
-              <div className="space-y-3">
-                {stepsList.map((item) => (
-                  <div key={item.step} className="flex items-start gap-3 p-3 rounded-xl border border-border/60 bg-card">
-                    <div className="w-7 h-7 rounded-full bg-primary/10 text-primary font-bold text-xs flex items-center justify-center shrink-0 mt-0.5">
-                      {item.step}
-                    </div>
-                    <div>
-                      <p className="text-sm font-semibold text-foreground">{item.title}</p>
-                      <p className="text-xs text-muted-foreground mt-0.5 leading-relaxed">{item.desc}</p>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2 text-xs text-muted-foreground pt-1">
-              <ShieldCheck className="w-4 h-4 text-emerald-500 shrink-0" />
-              <span>Instant activation after payment • GST Tax Invoice generated automatically</span>
-            </div>
-          </CardContent>
+            </CardContent>
+          </div>
+          <div className="px-4 py-2.5 border-t bg-muted/10 flex items-center gap-1.5 text-[11px] text-muted-foreground">
+            <ShieldCheck className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+            <span>Instant activation after payment • GST Tax Invoice generated automatically</span>
+          </div>
         </Card>
 
         {/* Right: Direct Purchase & Employee/Member Count Selector */}
         <Card className="lg:col-span-5 border-2 border-primary/20 shadow-md flex flex-col justify-between">
           <div>
-            <CardHeader className="pb-4 border-b bg-primary/5">
+            <CardHeader className="py-3 px-4 border-b bg-primary/5">
               <div className="flex items-center justify-between">
-                <Badge className="bg-primary text-primary-foreground text-xs">
+                <Badge className="bg-primary text-primary-foreground text-[11px]">
                   <Sparkles className="w-3 h-3 mr-1" /> Instant Unlock
                 </Badge>
                 <span className="text-sm font-bold text-primary">
@@ -476,34 +469,29 @@ export function AddonPurchaseGate({ module }: AddonPurchaseGateProps) {
                   </span>
                 </span>
               </div>
-              <CardTitle className="text-xl mt-2">
+              <CardTitle className="text-base mt-1.5">
                 {isCrmTeam ? "Select Sales Team Size" : `Purchase ${isTask ? "Task" : "Expense"} Slots`}
               </CardTitle>
-              <CardDescription>
-                {needsBasePlan
-                  ? `Includes ${requiredBasePlanName} plan + selected ${isCrmTeam ? "sales team" : "employee"} slots.`
-                  : `Choose how many ${isCrmTeam ? "members" : "employees"} need access and proceed directly to billing.`}
-              </CardDescription>
             </CardHeader>
 
-            <CardContent className="pt-5 space-y-5">
+            <CardContent className="p-4 space-y-3.5">
               {/* Employee / Member Count Picker */}
-              <div className="space-y-2">
-                <label className="text-sm font-semibold flex items-center justify-between">
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold flex items-center justify-between">
                   <span className="flex items-center gap-1.5">
-                    <Users className="w-4 h-4 text-primary" />{" "}
+                    <Users className="w-3.5 h-3.5 text-primary" />{" "}
                     {isCrmTeam ? "Total Sales Team Members" : "Number of Employees"}
                   </span>
-                  <span className="text-xs text-muted-foreground font-normal">
+                  <span className="text-[11px] text-muted-foreground font-normal">
                     Min {minSelectable} {isCrmTeam ? "members" : "employee"}
                   </span>
                 </label>
-                <div className="flex items-center gap-3">
+                <div className="flex items-center gap-2">
                   <Button
                     type="button"
                     variant="outline"
                     size="icon"
-                    className="h-10 w-10 shrink-0"
+                    className="h-9 w-9 shrink-0"
                     onClick={() => setEmployeeCount((c) => Math.max(minSelectable, c - 1))}
                     disabled={employeeCount <= minSelectable}
                   >
@@ -518,13 +506,13 @@ export function AddonPurchaseGate({ module }: AddonPurchaseGateProps) {
                       const val = parseInt(e.target.value, 10);
                       setEmployeeCount(isNaN(val) ? minSelectable : Math.max(minSelectable, Math.min(500, val)));
                     }}
-                    className="text-center font-bold text-lg h-10"
+                    className="text-center font-bold text-base h-9"
                   />
                   <Button
                     type="button"
                     variant="outline"
                     size="icon"
-                    className="h-10 w-10 shrink-0"
+                    className="h-9 w-9 shrink-0"
                     onClick={() => setEmployeeCount((c) => Math.min(500, c + 1))}
                   >
                     <Plus className="w-4 h-4" />
@@ -532,13 +520,13 @@ export function AddonPurchaseGate({ module }: AddonPurchaseGateProps) {
                 </div>
 
                 {/* Quick Presets */}
-                <div className="flex items-center gap-2 pt-1 flex-wrap">
+                <div className="flex items-center gap-1.5 pt-0.5 flex-wrap">
                   {presets.map((preset) => (
                     <button
                       key={preset}
                       type="button"
                       onClick={() => setEmployeeCount(preset)}
-                      className={`px-2.5 py-1 rounded-md text-xs font-medium border transition-colors ${
+                      className={`px-2 py-0.5 rounded-md text-[11px] font-medium border transition-colors ${
                         employeeCount === preset
                           ? "bg-primary text-primary-foreground border-primary"
                           : "bg-muted/50 text-muted-foreground border-border hover:bg-muted"
@@ -551,33 +539,32 @@ export function AddonPurchaseGate({ module }: AddonPurchaseGateProps) {
 
                 {/* CRM 2 Free Mention Box */}
                 {isCrmTeam && needsBasePlan && (
-                  <div className="mt-2 p-2.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/40 text-xs text-emerald-800 dark:text-emerald-200">
+                  <div className="mt-1.5 p-2 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/40 text-[11px] text-emerald-800 dark:text-emerald-200">
                     {employeeCount <= CRM_BASE_PORTAL_USERS_LIMIT ? (
                       <span>
-                        <strong>2 Sales Team members</strong> are included <strong>FREE</strong> with your Business CRM plan (₹0 extra add-on cost).
+                        <strong>2 Sales Team members</strong> included <strong>FREE</strong> with Business CRM.
                       </span>
                     ) : (
                       <span>
-                        <strong>2 members included FREE</strong> with Business CRM +{" "}
-                        <strong>{chargeableAddonSlots} add-on member{chargeableAddonSlots > 1 ? "s" : ""}</strong> at ₹{monthlyAddonRate}/month each.
+                        <strong>2 free</strong> + <strong>{chargeableAddonSlots} add-on member{chargeableAddonSlots > 1 ? "s" : ""}</strong> at ₹{monthlyAddonRate}/mo each.
                       </span>
                     )}
                   </div>
                 )}
               </div>
 
-              {/* Billing Cycle Selector (Default Yearly when base plan auto-added, option for Monthly) */}
+              {/* Billing Cycle Selector */}
               {needsBasePlan || !hasActivePaidPlan ? (
-                <div className="space-y-2">
-                  <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider flex items-center justify-between">
+                <div className="space-y-1.5">
+                  <label className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider flex items-center justify-between">
                     <span>Billing Cycle</span>
-                    <span className="text-[11px] font-medium text-emerald-600">Yearly recommended</span>
+                    <span className="text-[11px] font-medium text-emerald-600 normal-case">Yearly recommended</span>
                   </label>
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
                       onClick={() => setBillingCycle("yearly")}
-                      className={`py-2 px-3 rounded-lg text-xs font-semibold border transition-all ${
+                      className={`py-1.5 px-2.5 rounded-lg text-xs font-semibold border transition-all ${
                         billingCycle === "yearly"
                           ? "border-primary bg-primary/10 text-primary"
                           : "border-border bg-background text-muted-foreground hover:bg-muted/50"
@@ -588,7 +575,7 @@ export function AddonPurchaseGate({ module }: AddonPurchaseGateProps) {
                     <button
                       type="button"
                       onClick={() => setBillingCycle("monthly")}
-                      className={`py-2 px-3 rounded-lg text-xs font-semibold border transition-all ${
+                      className={`py-1.5 px-2.5 rounded-lg text-xs font-semibold border transition-all ${
                         billingCycle === "monthly"
                           ? "border-primary bg-primary/10 text-primary"
                           : "border-border bg-background text-muted-foreground hover:bg-muted/50"
@@ -599,16 +586,23 @@ export function AddonPurchaseGate({ module }: AddonPurchaseGateProps) {
                   </div>
                 </div>
               ) : (
-                <div className="text-xs bg-muted/50 border border-border rounded-lg p-2.5 flex items-center justify-between">
-                  <span className="text-muted-foreground">Synced with Active Plan:</span>
-                  <Badge variant="secondary" className="capitalize">
+                <div className="text-xs bg-muted/50 border border-border rounded-lg p-2 flex items-center justify-between gap-2">
+                  <div>
+                    <span className="text-muted-foreground block">Synced with Active Plan</span>
+                    {activePeriodEnd && (
+                      <span className="text-[11px] font-semibold text-indigo-600">
+                        Valid till {new Date(activePeriodEnd).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}
+                      </span>
+                    )}
+                  </div>
+                  <Badge variant="secondary" className="capitalize shrink-0">
                     {billingCycle} ({addonBillingMonths} mo{addonBillingMonths > 1 ? "s" : ""})
                   </Badge>
                 </div>
               )}
 
               {/* Price Summary */}
-              <div className="rounded-xl bg-muted/40 border border-border p-4 space-y-2 text-sm">
+              <div className="rounded-xl bg-muted/40 border border-border p-3 space-y-1.5 text-xs">
                 {needsBasePlan && (
                   <div className="flex justify-between text-muted-foreground">
                     <span>
@@ -640,35 +634,20 @@ export function AddonPurchaseGate({ module }: AddonPurchaseGateProps) {
                   <span>GST (18%)</span>
                   <span className="font-medium text-foreground">₹{gstRupees.toLocaleString("en-IN")}</span>
                 </div>
-                <div className="border-t border-border pt-2 flex justify-between items-center font-bold text-base">
+                <div className="border-t border-border pt-1.5 flex justify-between items-center font-bold text-sm">
                   <span>Total Payable</span>
-                  <span className="text-primary text-lg">₹{finalAmountRupees.toLocaleString("en-IN")}</span>
-                </div>
-              </div>
-
-              <div className="space-y-2 text-xs text-muted-foreground">
-                <div className="flex items-center gap-2">
-                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                  <span>Redirects directly to Billing &amp; Checkout page</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                  <span>
-                    {needsBasePlan
-                      ? "You can also switch Yearly / Monthly on the Billing page"
-                      : "Unlocks immediately upon payment verification"}
-                  </span>
+                  <span className="text-primary text-base">₹{finalAmountRupees.toLocaleString("en-IN")}</span>
                 </div>
               </div>
             </CardContent>
           </div>
 
-          <div className="p-5 pt-0">
+          <div className="p-4 pt-0">
             <Button
               type="button"
               onClick={handleProceedToBilling}
               disabled={submitting}
-              className="w-full h-11 text-sm font-bold shadow-md bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white"
+              className="w-full h-10 text-sm font-bold shadow-md bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white"
             >
               {submitting
                 ? "Redirecting..."

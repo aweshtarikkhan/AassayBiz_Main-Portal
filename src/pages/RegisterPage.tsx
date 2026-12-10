@@ -8,7 +8,7 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { useToast } from "@/hooks/use-toast";
 import { SEO } from "@/components/shared/SEO";
 import { getPasswordPolicyError } from "@/lib/password-policy";
-import { PasswordPolicyChecklist } from "@/components/shared/PasswordPolicyChecklist";
+import { PasswordPolicyChecklist, WeakPasswordDialog } from "@/components/shared/PasswordPolicyChecklist";
 import { Eye, EyeOff } from "lucide-react";
 import logoImg from "@/assets/logo.png";
 
@@ -88,6 +88,7 @@ export default function RegisterPage() {
 
   const [emailExistsDialog, setEmailExistsDialog] = useState(false);
   const [existingEmail, setExistingEmail] = useState("");
+  const [weakPasswordDialogOpen, setWeakPasswordDialogOpen] = useState(false);
 
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -106,7 +107,7 @@ export default function RegisterPage() {
 
     const pwError = getPasswordPolicyError(password);
     if (pwError) {
-      toast({ title: "Weak Password", description: pwError, variant: "destructive" });
+      setWeakPasswordDialogOpen(true);
       return;
     }
     setLoading(true);
@@ -302,9 +303,19 @@ export default function RegisterPage() {
               </div>
 
               <div className="space-y-2">
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center justify-between gap-2">
                   <Label htmlFor="regPassword">Password</Label>
-                  <PasswordPolicyChecklist password={password} />
+                  <PasswordPolicyChecklist
+                    password={password}
+                    onGenerate={(pwd) => {
+                      setPassword(pwd);
+                      setShowPassword(true);
+                      toast({
+                        title: "Strong Password Generated",
+                        description: "Password filled and shown so you can save it.",
+                      });
+                    }}
+                  />
                 </div>
                 <div className="relative">
                   <Input id="regPassword" type={showPassword ? "text" : "password"} placeholder="Min. 8 chars" value={password} onChange={(e) => setPassword(e.target.value)} required />
@@ -370,6 +381,19 @@ export default function RegisterPage() {
         )}
       </Card>
     </div>
+      <WeakPasswordDialog
+        open={weakPasswordDialogOpen}
+        onOpenChange={setWeakPasswordDialogOpen}
+        password={password}
+        onUseGeneratedPassword={(pwd) => {
+          setPassword(pwd);
+          setShowPassword(true);
+          toast({
+            title: "Strong Password Applied",
+            description: "Copied to clipboard and filled in. Click Create Account to continue.",
+          });
+        }}
+      />
       </>
   );
 }

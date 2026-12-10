@@ -10,13 +10,14 @@ import { PublicHeader } from "@/components/public/PublicHeader";
 import logoImg from "@/assets/logo.png";
 import { Eye, EyeOff, Lock, User, Phone, CheckCircle2, ShieldCheck, ArrowRight, Loader2, ShieldAlert, AlertTriangle } from "lucide-react";
 import { getPasswordPolicyError } from "@/lib/password-policy";
-import { PasswordPolicyChecklist } from "@/components/shared/PasswordPolicyChecklist";
+import { PasswordPolicyChecklist, WeakPasswordDialog } from "@/components/shared/PasswordPolicyChecklist";
 
 export default function ResetPasswordPage() {
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [weakPasswordDialogOpen, setWeakPasswordDialogOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [ready, setReady] = useState(false);
   const [isInvite, setIsInvite] = useState(false);
@@ -329,11 +330,7 @@ export default function ResetPasswordPage() {
 
     const pwError = getPasswordPolicyError(password);
     if (pwError) {
-      toast({
-        title: "Weak Password",
-        description: pwError,
-        variant: "destructive"
-      });
+      setWeakPasswordDialogOpen(true);
       return;
     }
 
@@ -667,11 +664,23 @@ export default function ResetPasswordPage() {
                   <div className="space-y-4 pt-1 border-t border-slate-100">
                     {/* New Password */}
                     <div className="space-y-1.5">
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center justify-between gap-2">
                         <Label htmlFor="newPassword" className="text-xs font-semibold text-slate-700">
                           {isInvite ? "Create Password" : "New Password"} <span className="text-rose-500">*</span>
                         </Label>
-                        <PasswordPolicyChecklist password={password} />
+                        <PasswordPolicyChecklist
+                          password={password}
+                          onGenerate={(pwd) => {
+                            setPassword(pwd);
+                            setConfirmPassword(pwd);
+                            setShowPassword(true);
+                            setShowConfirmPassword(true);
+                            toast({
+                              title: "Strong Password Generated",
+                              description: "Both password fields filled and visible so you can save it.",
+                            });
+                          }}
+                        />
                       </div>
                       <div className="relative">
                         <Input
@@ -760,6 +769,21 @@ export default function ResetPasswordPage() {
           </Card>
         </div>
       </main>
+      <WeakPasswordDialog
+        open={weakPasswordDialogOpen}
+        onOpenChange={setWeakPasswordDialogOpen}
+        password={password}
+        onUseGeneratedPassword={(pwd) => {
+          setPassword(pwd);
+          setConfirmPassword(pwd);
+          setShowPassword(true);
+          setShowConfirmPassword(true);
+          toast({
+            title: "Strong Password Applied",
+            description: "Copied to clipboard and filled in both password fields.",
+          });
+        }}
+      />
     </div>
   );
 }

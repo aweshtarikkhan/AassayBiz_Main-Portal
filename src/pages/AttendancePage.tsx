@@ -46,7 +46,18 @@ export const STATUS_OPTIONS = [
 ];
 
 interface Employee {
-  id: string; name: string; monthly_salary: number; paid_leaves_per_month: number; is_active: boolean;
+  id: string;
+  name: string;
+  monthly_salary: number;
+  paid_leaves_per_month: number;
+  is_active: boolean;
+  wage_type?: string;
+  daily_rate?: number;
+  hourly_rate?: number;
+  joining_date?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+  salary_structure?: any;
 }
 interface AttRow { id?: string; employee_id: string; attendance_date: string; status: Status; }
 
@@ -394,7 +405,7 @@ export default function AttendancePage() {
       console.warn("RPC auto_clock_out_expired_punches failed:", e);
     }
     const [emps, atts, leavesData, holsRes, clockins, empShiftsRes, regRes, allShiftsRes] = await Promise.all([
-      (supabase as any).from("employees").select("*").eq("org_id", org.id).eq("is_active", true).order("name"),
+      (supabase as any).from("employees").select("*").eq("org_id", org.id).order("name"),
       (supabase as any).from("attendance").select("*").eq("org_id", org.id)
         .gte("attendance_date", format(monthStart, "yyyy-MM-dd"))
         .lte("attendance_date", format(monthEnd, "yyyy-MM-dd")),
@@ -409,7 +420,24 @@ export default function AttendancePage() {
     ]);
     if (emps.error) toast({ title: "Failed to load employees", description: emps.error.message, variant: "destructive" });
 
-    const empList: any[] = emps.data || [];
+    const monthStartStr = format(monthStart, "yyyy-MM-dd");
+    const monthEndStr = format(monthEnd, "yyyy-MM-dd");
+    const todayStr = format(new Date(), "yyyy-MM-dd");
+    const orgCreatedStr = (org as any)?.created_at ? String((org as any).created_at).slice(0, 10) : "";
+
+    const empList: any[] = (emps.data || []).filter((e: any) => {
+      const startStr = (e.joining_date || e.created_at || orgCreatedStr || "").slice(0, 10);
+      const endStr = e.is_active === false
+        ? (e.salary_structure?.left_date || e.updated_at || todayStr).slice(0, 10)
+        : "";
+      const hasLogsInMonth =
+        (atts.data || []).some((a: any) => a.employee_id === e.id) ||
+        (clockins.data || []).some((c: any) => c.employee_id === e.id);
+      if (hasLogsInMonth) return true;
+      if (startStr && startStr > monthEndStr) return false;
+      if (endStr && endStr < monthStartStr) return false;
+      return e.is_active !== false || (!!endStr && endStr >= monthStartStr);
+    });
     setEmployees(empList);
 
     let rawRegs: any[] = regRes?.data || [];
@@ -519,7 +547,6 @@ export default function AttendancePage() {
     const orgWeeklyOffs = (org as any)?.weekly_offs || [0];
     const holsList: any[] = holsRes?.data || [];
     const newAutoKeys = new Set<string>();
-    const todayStr = format(new Date(), "yyyy-MM-dd");
 
     empList.forEach((emp) => {
       eachDayOfInterval({ start: monthStart, end: monthEnd }).forEach((d) => {
@@ -776,13 +803,26 @@ export default function AttendancePage() {
     setCell(empId, dateStr, next);
   };
 
+  const orgCreatedDate = (org as any)?.created_at ? String((org as any).created_at).slice(0, 10) : "";
+  const orgCreatedMonth = orgCreatedDate ? orgCreatedDate.slice(0, 7) : "";
+
+  const getEmpActiveRange = (emp: Employee, todayStr: string) => {
+    const empStartStr = (emp.joining_date || emp.created_at || orgCreatedDate || "").slice(0, 10);
+    const empEndStr = emp.is_active === false
+      ? (emp.salary_structure?.left_date || emp.updated_at || todayStr).slice(0, 10)
+      : "";
+    return { empStartStr, empEndStr };
+  };
+
   const markRowAll = (empId: string, status: Status) => {
     const todayStr = format(new Date(), "yyyy-MM-dd");
+    const targetEmp = employees.find((e) => e.id === empId);
+    const { empStartStr, empEndStr } = targetEmp ? getEmpActiveRange(targetEmp, todayStr) : { empStartStr: "", empEndStr: "" };
     setAtt((prev) => {
       const next = { ...prev };
       days.forEach((d) => {
         const ds = format(d, "yyyy-MM-dd");
-        if (ds <= todayStr) { // only past and today
+        if (ds <= todayStr && (!empStartStr || ds >= empStartStr) && (!empEndStr || ds <= empEndStr)) { // only active past and today
           next[`${empId}|${ds}`] = status;
         }
       });
@@ -840,14 +880,21 @@ export default function AttendancePage() {
     const orgWeeklyOffs = org?.weekly_offs || [0];
     const todayStr = format(new Date(), "yyyy-MM-dd");
     return employees.map((emp) => {
-      let p = 0, a = 0, h = 0, pl = 0, ho = 0, late = 0;
+      const { empStartStr, empEndStr } = getEmpActiveRange(emp, todayStr);
+      let p = 0, a = 0, h = 0, pl = 0, ho = 0, late = 0, activeDaysInMonth = 0;
       days.forEach((d) => {
         const ds = format(d, "yyyy-MM-dd");
+        if ((empStartStr && ds < empStartStr) || (empEndStr && ds > empEndStr)) return; // Outside employee's active employment window
+        activeDaysInMonth++;
+        if (ds > todayStr) return; // Future dates are locked (shown as '—') and never counted in Monthly Summary
+
         const isOff = orgWeeklyOffs.includes(d.getDay());
         const isHoliday = holidays.some((hol) => hol.date === ds);
 
-        // Priority: HR-set record > auto-computed in att map > fallback
-        const s = att[`${emp.id}|${ds}`] || (isOff || isHoliday ? "holiday" : (ds <= todayStr ? "absent" : undefined));
+        // Match Monthly Overview grid priority: Holiday/Off -> recorded/auto att -> absent
+        const s = (isOff || isHoliday)
+          ? "holiday"
+          : (att[`${emp.id}|${ds}`] || "absent");
 
         if (s === "present" || s === "wfh" || s === "od") p++;
         else if (s === "late") { late++; p++; } // late counts as present for payroll
@@ -865,15 +912,37 @@ export default function AttendancePage() {
         ) pl++;
         else if (s === "holiday") ho++;
       });
-      const workingDays = days.length - ho;
+      const workingDays = Math.max(0, activeDaysInMonth - ho);
       // Payable units: present=1, late=1, half=0.5, paid_leave=1 (within allowance), extra treated as absent
       const allowedPL = emp.paid_leaves_per_month;
       const paidPL = Math.min(pl, allowedPL);
       const unpaidPL = Math.max(0, pl - allowedPL);
-      const payableDays = p + h * 0.5 + paidPL; // unpaid_pl deducted (treated as absent)
-      const perDay = workingDays > 0 ? emp.monthly_salary / workingDays : 0;
-      const payable = perDay * payableDays;
-      return { emp, p, a: a + unpaidPL, h, pl: paidPL, ho, late, workingDays, payableDays, payable };
+      const wageType = emp.wage_type || "monthly";
+      const includeHolidaysForWager = wageType === "daily" && !!(emp.salary_structure?.include_holidays_in_pay);
+      const payableDays = p + h * 0.5 + paidPL + (includeHolidaysForWager ? ho : 0); // unpaid_pl deducted (treated as absent)
+      let perDay = days.length > 0 ? emp.monthly_salary / Math.max(1, days.length - ho) : 0;
+      let rateValue = emp.monthly_salary;
+
+      if (wageType === "daily") {
+        const dailyRate =
+          Number(emp.daily_rate) ||
+          Number(emp.salary_structure?.daily_rate) ||
+          (emp.monthly_salary > 0 ? +(emp.monthly_salary / 26).toFixed(2) : 0);
+        perDay = dailyRate;
+        rateValue = dailyRate;
+      } else if (wageType === "hourly") {
+        const hourlyRate =
+          Number(emp.hourly_rate) ||
+          Number(emp.salary_structure?.hourly_rate) ||
+          0;
+        const shiftHours = Number(emp.salary_structure?.standard_shift_hours) || 8;
+        perDay = +(hourlyRate * shiftHours).toFixed(2);
+        rateValue = hourlyRate;
+      }
+
+      const payable = +(perDay * payableDays).toFixed(2);
+      const totalEligibleDays = includeHolidaysForWager ? activeDaysInMonth : workingDays;
+      return { emp, wageType, rateValue, p, a: a + unpaidPL, h, pl: paidPL, ho, late, workingDays: totalEligibleDays, payableDays, payable };
     });
   }, [employees, days, att, holidays, org]);
 
@@ -905,7 +974,12 @@ export default function AttendancePage() {
   const shiftMonth = (delta: number) => {
     const d = new Date(monthStart);
     d.setMonth(d.getMonth() + delta);
-    setMonth(format(d, "yyyy-MM"));
+    const nextMonth = format(d, "yyyy-MM");
+    if (orgCreatedMonth && nextMonth < orgCreatedMonth) {
+      setMonth(orgCreatedMonth);
+      return;
+    }
+    setMonth(nextMonth);
   };
 
   const statusBadge = (s: Status | undefined, isAuto?: boolean) => {
@@ -1476,22 +1550,35 @@ export default function AttendancePage() {
         </div>
         <div className="flex items-center gap-2">
           <Button variant="outline" asChild><NavLink to="/employees">Employees</NavLink></Button>
-          <Button variant="outline" size="icon" onClick={() => shiftMonth(-1)}><ChevronLeft className="h-4 w-4" /></Button>
-          <Input type="month" value={month} onChange={(e) => setMonth(e.target.value)} className="w-40" />
+          <Button
+            variant="outline"
+            size="icon"
+            onClick={() => shiftMonth(-1)}
+            disabled={!!orgCreatedMonth && month <= orgCreatedMonth}
+            title={orgCreatedMonth && month <= orgCreatedMonth ? `Account created in ${orgCreatedMonth}` : "Previous month"}
+          >
+            <ChevronLeft className="h-4 w-4" />
+          </Button>
+          <Input
+            type="month"
+            value={month}
+            min={orgCreatedMonth || undefined}
+            onChange={(e) => {
+              const v = e.target.value;
+              if (!v) return;
+              if (orgCreatedMonth && v < orgCreatedMonth) {
+                setMonth(orgCreatedMonth);
+              } else {
+                setMonth(v);
+              }
+            }}
+            className="w-40"
+          />
           <Button variant="outline" size="icon" onClick={() => shiftMonth(1)}><ChevronRight className="h-4 w-4" /></Button>
           <Button onClick={save} disabled={saving}><Save className="h-4 w-4 mr-2" />{saving ? "Saving…" : "Save"}</Button>
         </div>
       </div>
 
-      <div className="flex flex-wrap gap-2 text-xs">
-        {STATUS_OPTIONS.map((o) => (
-          <span key={o.value} className={`inline-flex items-center gap-1 px-2 py-1 rounded border ${o.cls}`}>
-            <span className="font-semibold">{o.short}</span>{o.label}
-          </span>
-        ))}
-      </div>
-
-      
       <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
         <TabsList className="mb-4 flex-wrap">
           <TabsTrigger value="monthly">Monthly Overview</TabsTrigger>
@@ -1541,9 +1628,21 @@ export default function AttendancePage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {employees.map((emp) => (
+                {employees.map((emp) => {
+                  const todayStr = format(new Date(), "yyyy-MM-dd");
+                  const { empStartStr, empEndStr } = getEmpActiveRange(emp, todayStr);
+                  return (
                   <TableRow key={emp.id}>
-                    <TableCell className="sticky left-0 bg-background z-10 font-medium">{emp.name}</TableCell>
+                    <TableCell className="sticky left-0 bg-background z-10 font-medium">
+                      <div className="flex items-center gap-1.5">
+                        <span>{emp.name}</span>
+                        {emp.is_active === false && (
+                          <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-medium bg-slate-100 text-slate-600 border border-slate-200" title={empEndStr ? `Left on ${empEndStr}` : "Former employee"}>
+                            Left
+                          </span>
+                        )}
+                      </div>
+                    </TableCell>
                       {days.map((d) => {
                       const ds = format(d, "yyyy-MM-dd");
                       const orgWeeklyOffs = org?.weekly_offs || [0];
@@ -1553,31 +1652,39 @@ export default function AttendancePage() {
                       const recordedStatus = att[`${emp.id}|${ds}`];
                       const c = clockData[`${emp.id}|${ds}`];
 
-                      const todayStr = format(new Date(), "yyyy-MM-dd");
+                      const isBeforeJoin = !!empStartStr && ds < empStartStr;
+                      const isAfterLeft = !!empEndStr && ds > empEndStr;
+                      const isFuture = ds > todayStr;
+                      const isLocked = isFuture || isBeforeJoin || isAfterLeft;
+                      const lockReason = isBeforeJoin
+                        ? `Joined on ${empStartStr} — not active on this date`
+                        : isAfterLeft
+                          ? `Left on ${empEndStr} — not active on this date`
+                          : "Future date — cannot mark attendance";
 
                       // Determine display status — HR manual/recorded status in att takes supreme priority!
                       let displayStatus: Status | null = null;
-                      if (recordedStatus) {
-                        displayStatus = recordedStatus as Status;
-                      } else if (approvedLeaveType) {
-                        if (approvedLeaveType === "half_day") displayStatus = "half_day";
-                        else if (approvedLeaveType === "wfh") displayStatus = "wfh";
-                        else if (approvedLeaveType === "lwp" || approvedLeaveType === "unpaid") displayStatus = "lwp";
-                        else if (STATUS_OPTIONS.some(o => o.value === approvedLeaveType)) displayStatus = approvedLeaveType as Status;
-                        else displayStatus = "approved_leave";
-                      } else if (isHoliday || isOff) {
-                        displayStatus = "holiday";
-                      } else if (ds <= todayStr) {
-                        displayStatus = "absent";
+                      if (!isLocked) {
+                        if (recordedStatus) {
+                          displayStatus = recordedStatus as Status;
+                        } else if (approvedLeaveType) {
+                          if (approvedLeaveType === "half_day") displayStatus = "half_day";
+                          else if (approvedLeaveType === "wfh") displayStatus = "wfh";
+                          else if (approvedLeaveType === "lwp" || approvedLeaveType === "unpaid") displayStatus = "lwp";
+                          else if (STATUS_OPTIONS.some(o => o.value === approvedLeaveType)) displayStatus = approvedLeaveType as Status;
+                          else displayStatus = "approved_leave";
+                        } else if (isHoliday || isOff) {
+                          displayStatus = "holiday";
+                        } else if (ds <= todayStr) {
+                          displayStatus = "absent";
+                        }
                       }
 
-                      const isFuture = ds > todayStr;
-
                       return (
-                        <TableCell key={ds} className={`text-center p-1 relative group ${isFuture ? "opacity-40 bg-slate-50" : ""}`}>
-                          {isFuture ? (
-                            // Future date — locked, no interaction
-                            <span className="inline-flex items-center justify-center h-6 w-7 rounded border text-[10px] text-slate-400 border-dashed border-slate-300 cursor-not-allowed" title="Future date — cannot mark attendance">
+                        <TableCell key={ds} className={`text-center p-1 relative group ${isLocked ? "opacity-40 bg-slate-100" : ""}`}>
+                          {isLocked ? (
+                            // Future date or outside employee active window — locked & greyed out
+                            <span className="inline-flex items-center justify-center h-6 w-7 rounded border text-[10px] text-slate-400 bg-slate-100 border-dashed border-slate-300 cursor-not-allowed" title={lockReason}>
                               —
                             </span>
                           ) : isHoliday || isOff ? (
@@ -1615,7 +1722,7 @@ export default function AttendancePage() {
                               </DropdownMenuContent>
                             </DropdownMenu>
                           )}
-                          {c && !isFuture && (
+                          {c && !isLocked && (
                             <button onClick={() => setSelectedClockInfo(c)} className="absolute top-0 right-0 p-0.5 text-blue-500 hover:text-blue-700 bg-white rounded-full shadow-sm opacity-80 hover:opacity-100" title="View details">
                               <MapPin className="w-3 h-3" />
                             </button>
@@ -1632,7 +1739,8 @@ export default function AttendancePage() {
                       </Select>
                     </TableCell>
                   </TableRow>
-                ))}
+                  );
+                })}
               </TableBody>
             </Table>
           )}
@@ -1659,14 +1767,33 @@ export default function AttendancePage() {
                   <TableHead className="text-center">Absent</TableHead>
                   <TableHead className="text-center">Holiday</TableHead>
                   <TableHead className="text-right">Payable Days</TableHead>
-                  <TableHead className="text-right">Monthly Salary</TableHead>
+                  <TableHead className="text-right">Salary / Rate</TableHead>
                   <TableHead className="text-right">Payable</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {summaries.map((r) => (
                   <TableRow key={r.emp.id}>
-                    <TableCell className="font-medium">{r.emp.name}</TableCell>
+                    <TableCell className="font-medium">
+                      <div className="flex items-center gap-1.5">
+                        <span>{r.emp.name}</span>
+                        {r.emp.is_active === false && (
+                          <Badge variant="outline" className="bg-slate-100 text-slate-600 border-slate-300 text-[10px]">
+                            Left
+                          </Badge>
+                        )}
+                        {r.wageType === "daily" && (
+                          <Badge variant="outline" className="bg-amber-50 text-amber-800 border-amber-300 text-[10px]">
+                            Daily
+                          </Badge>
+                        )}
+                        {r.wageType === "hourly" && (
+                          <Badge variant="outline" className="bg-sky-50 text-sky-800 border-sky-300 text-[10px]">
+                            Hourly
+                          </Badge>
+                        )}
+                      </div>
+                    </TableCell>
                     <TableCell className="text-center">{r.p}</TableCell>
                     <TableCell className="text-center text-amber-600 font-medium">{r.late || 0}</TableCell>
                     <TableCell className="text-center">{r.h}</TableCell>
@@ -1674,7 +1801,13 @@ export default function AttendancePage() {
                     <TableCell className="text-center">{r.a}</TableCell>
                     <TableCell className="text-center">{r.ho}</TableCell>
                     <TableCell className="text-right">{r.payableDays.toFixed(1)} / {r.workingDays}</TableCell>
-                    <TableCell className="text-right">{formatCurrency(r.emp.monthly_salary, (org as any)?.currency || "INR")}</TableCell>
+                    <TableCell className="text-right">
+                      {r.wageType === "daily"
+                        ? `${formatCurrency(r.rateValue, (org as any)?.currency || "INR")}/day`
+                        : r.wageType === "hourly"
+                          ? `${formatCurrency(r.rateValue, (org as any)?.currency || "INR")}/hr`
+                          : formatCurrency(r.emp.monthly_salary, (org as any)?.currency || "INR")}
+                    </TableCell>
                     <TableCell className="text-right font-semibold">{formatCurrency(r.payable, (org as any)?.currency || "INR")}</TableCell>
                   </TableRow>
                 ))}
@@ -2396,7 +2529,24 @@ export default function AttendancePage() {
               <Switch
                 id="daily-wages-toggle"
                 checked={dailyWagesEnabled}
-                onCheckedChange={setDailyWagesEnabled}
+                onCheckedChange={async (enabled: boolean) => {
+                  if (!org?.id) return;
+                  setDailyWagesEnabled(enabled);
+                  const { error } = await (supabase as any)
+                    .from("organizations")
+                    .update({ daily_wages_enabled: enabled })
+                    .eq("id", org.id);
+                  if (error) {
+                    setDailyWagesEnabled(!enabled);
+                    toast({ title: "Failed to update Daily Wages setting", description: error.message, variant: "destructive" });
+                    return;
+                  }
+                  setOrganization({ ...org, daily_wages_enabled: enabled } as any);
+                  toast({
+                    title: enabled ? "Daily & Hourly Wagers Activated" : "Daily & Hourly Wagers Deactivated",
+                    description: enabled ? "Synced across Attendance, Employees, and Payroll." : "Daily wages turned off across all HR pages.",
+                  });
+                }}
               />
             </div>
 

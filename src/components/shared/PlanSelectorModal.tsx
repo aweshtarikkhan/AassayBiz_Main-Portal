@@ -986,13 +986,29 @@ export function PlanSelectorModal({
             const currPrefs = (orgRow?.invoice_preferences as any) || {};
             const updatedPrefs = { ...currPrefs };
 
+            const addonExpiryDate =
+              isAddonOnlyPurchase && activePeriodEnd
+                ? new Date(activePeriodEnd)
+                : (() => {
+                    const d = new Date();
+                    if (effectiveAddonCycle === "yearly") {
+                      d.setFullYear(d.getFullYear() + 1);
+                    } else {
+                      d.setMonth(d.getMonth() + 1);
+                    }
+                    return d;
+                  })();
+            const addonExpiryIso = addonExpiryDate.toISOString();
+
             if (taskEmployeesToAdd > 0) {
               updatedPrefs.task_management_enabled = true;
               updatedPrefs.task_employee_limit = (Number(currPrefs.task_employee_limit) || 0) + Number(taskEmployeesToAdd);
+              updatedPrefs.task_management_expires_at = addonExpiryIso;
             }
             if (expenseEmployeesToAdd > 0) {
               updatedPrefs.expense_management_enabled = true;
               updatedPrefs.expense_employee_limit = (Number(currPrefs.expense_employee_limit) || 0) + Number(expenseEmployeesToAdd);
+              updatedPrefs.expense_management_expires_at = addonExpiryIso;
             }
 
             await supabase

@@ -1,131 +1,273 @@
 import React, { useState } from "react";
 import { Link } from "react-router-dom";
 import {
-  Sparkles,
-  Zap,
-  CheckCircle2,
   ArrowRight,
   TrendingUp,
   Clock,
-  ShieldCheck,
-  Store,
-  Building2,
-  Briefcase,
   SlidersHorizontal,
   FileText,
   Users,
-  QrCode,
-  BellRing,
   Check,
   X,
   Gauge,
-  Percent,
   IndianRupee,
+  Calculator,
+  Megaphone,
+  Target,
+  MapPin,
+  ClipboardCheck,
+  Wallet,
+  Receipt,
+  Package,
+  BookOpen,
+  UserCheck,
+  CalendarClock,
+  Headphones,
+  Image as ImageIcon,
+  Send,
+  Sparkles,
+  Tag,
+  Share2,
+  LayoutGrid,
+  BarChart3,
+  Video,
 } from "lucide-react";
-
-interface BusinessPreset {
-  id: string;
-  name: string;
-  icon: React.ElementType;
-  tagline: string;
-  monthlyInvoices: number;
-  teamSize: number;
-  baseHoursSaved: number;
-  cashFlowSpeedup: string;
-  sampleCustomer: string;
-}
-
-const BUSINESS_PRESETS: BusinessPreset[] = [
-  {
-    id: "retail",
-    name: "Retail & Trader",
-    icon: Store,
-    tagline: "Shops, Showrooms & Distribution Counters",
-    monthlyInvoices: 350,
-    teamSize: 6,
-    baseHoursSaved: 38,
-    cashFlowSpeedup: "2.4x",
-    sampleCustomer: "Daily counter sales, barcode stock & UPI payments",
-  },
-  {
-    id: "wholesale",
-    name: "Wholesale & Stockist",
-    icon: Building2,
-    tagline: "Multi-Godown Inventory & Bulk B2B Billing",
-    monthlyInvoices: 800,
-    teamSize: 14,
-    baseHoursSaved: 62,
-    cashFlowSpeedup: "2.8x",
-    sampleCustomer: "Party ledgers, credit limits & bulk WhatsApp dispatches",
-  },
-  {
-    id: "services",
-    name: "Services & Agencies",
-    icon: Briefcase,
-    tagline: "Consulting, IT, Logistics & Professional Firms",
-    monthlyInvoices: 180,
-    teamSize: 10,
-    baseHoursSaved: 46,
-    cashFlowSpeedup: "2.1x",
-    sampleCustomer: "Client quotations, staff payroll & monthly travel claims",
-  },
-];
 
 interface FeatureToggle {
   id: string;
   title: string;
   subtitle: string;
   impactScore: number;
-  hoursAdded: number;
+  hoursSaved: number;
   icon: React.ElementType;
 }
 
-const FEATURE_TOGGLES: FeatureToggle[] = [
+interface ModulePreset {
+  id: string;
+  name: string;
+  icon: React.ElementType;
+  metricLabel: string;
+  maxSpeedup: number;
+  features: FeatureToggle[];
+}
+
+const MODULE_PRESETS: ModulePreset[] = [
   {
-    id: "whatsapp_upi",
-    title: "1-Tap WhatsApp Invoicing with UPI QR",
-    subtitle: "Customers pay directly on PhonePe / GPay / Paytm without login",
-    impactScore: 25,
-    hoursAdded: 16,
-    icon: QrCode,
+    id: "accounting",
+    name: "Accounting",
+    icon: Calculator,
+    metricLabel: "Billing & Filing Speed",
+    maxSpeedup: 2.8,
+    features: [
+      {
+        id: "acc_invoicing",
+        title: "GST Invoicing, Estimates & WhatsApp Sharing",
+        subtitle: "Create GST/POS invoices, estimates, delivery challans & send PDFs on WhatsApp with payment links",
+        impactScore: 20,
+        hoursSaved: 14,
+        icon: FileText,
+      },
+      {
+        id: "acc_gst_returns",
+        title: "Auto GST Returns (GSTR-1/2B/3B) & Tally Sync",
+        subtitle: "One-click JSON/Excel filing export, GSTR-2B matching & Tally ledger import",
+        impactScore: 22,
+        hoursSaved: 16,
+        icon: IndianRupee,
+      },
+      {
+        id: "acc_purchases_expenses",
+        title: "Purchase Bills, Expenses & Vendor Ledgers",
+        subtitle: "Record supplier bills, POs, debit/credit notes & track ITC automatically",
+        impactScore: 18,
+        hoursSaved: 11,
+        icon: Receipt,
+      },
+      {
+        id: "acc_inventory_ledgers",
+        title: "Inventory, Barcode & Party Khata Reminders",
+        subtitle: "Live stock alerts, batch/expiry tracking & automated overdue WhatsApp reminders",
+        impactScore: 20,
+        hoursSaved: 12,
+        icon: Package,
+      },
+      {
+        id: "acc_reports_books",
+        title: "Double-Entry Books, P&L & Balance Sheet",
+        subtitle: "Auto-posted journals, trial balance, cashflow & CA-ready audit reports",
+        impactScore: 20,
+        hoursSaved: 13,
+        icon: BookOpen,
+      },
+    ],
   },
   {
-    id: "gps_attendance",
-    title: "Selfie + GPS Geofenced Attendance",
-    subtitle: "Zero hardware cost; accurate work hours & automated payroll",
-    impactScore: 22,
-    hoursAdded: 14,
+    id: "hr_payroll",
+    name: "HR & Payroll",
     icon: Users,
+    metricLabel: "HR & Payroll Speed",
+    maxSpeedup: 3.2,
+    features: [
+      {
+        id: "hr_attendance",
+        title: "Geo-Based Attendance, Shifts & Leave Tracking",
+        subtitle: "GPS-fenced punch-in/out, shift rosters, holiday calendar & instant leave approvals",
+        impactScore: 20,
+        hoursSaved: 14,
+        icon: MapPin,
+      },
+      {
+        id: "hr_employees",
+        title: "Employee Management & Digital Onboarding",
+        subtitle: "Staff directory, KYC documents, salary structure setup & digital payslip signatures",
+        impactScore: 18,
+        hoursSaved: 11,
+        icon: UserCheck,
+      },
+      {
+        id: "hr_tasks",
+        title: "Task Management & Team Tracking",
+        subtitle: "Assign daily/project tasks, set deadlines & monitor real-time completion status",
+        impactScore: 18,
+        hoursSaved: 12,
+        icon: ClipboardCheck,
+      },
+      {
+        id: "hr_expenses",
+        title: "Expense Management, Travel & Budgets",
+        subtitle: "Fuel, public transport & outstation claims, employee budgets, advances & 1-click approval",
+        impactScore: 20,
+        hoursSaved: 19,
+        icon: Wallet,
+      },
+      {
+        id: "hr_payroll",
+        title: "Automated Payroll, Overtime & Excel Export",
+        subtitle: "Prorated salary, auto >9h overtime, PF/ESIC/PT/TDS, PDF payslips & attendance Excel",
+        impactScore: 24,
+        hoursSaved: 24,
+        icon: Calculator,
+      },
+    ],
   },
   {
-    id: "auto_reminders",
-    title: "Automated Overdue Payment Reminders",
-    subtitle: "Gentle WhatsApp reminders sent automatically before due date",
-    impactScore: 24,
-    hoursAdded: 12,
-    icon: BellRing,
+    id: "crm",
+    name: "CRM & Sales",
+    icon: Target,
+    metricLabel: "Lead Conversion",
+    maxSpeedup: 2.6,
+    features: [
+      {
+        id: "crm_leads_fb",
+        title: "Omnichannel Lead Capture & Facebook Sync",
+        subtitle: "Auto-sync Facebook Lead Ads, website enquiries & manual leads into one unified inbox",
+        impactScore: 22,
+        hoursSaved: 12,
+        icon: Share2,
+      },
+      {
+        id: "crm_pipeline",
+        title: "Visual Sales Pipeline & Deal Stages",
+        subtitle: "Track deal progress, revenue forecasts, priority tags & 1-click lead-to-client conversion",
+        impactScore: 20,
+        hoursSaved: 10,
+        icon: TrendingUp,
+      },
+      {
+        id: "crm_followups",
+        title: "Automated Follow-Ups, Calendar & Reminders",
+        subtitle: "Scheduled call/meeting alerts, WhatsApp/email templates & zero missed follow-ups",
+        impactScore: 20,
+        hoursSaved: 11,
+        icon: CalendarClock,
+      },
+      {
+        id: "crm_quotes",
+        title: "Quick Quotations, Proposals & Automations",
+        subtitle: "Send branded quotes from leads, trigger auto-workflows & convert deals to invoices",
+        impactScore: 19,
+        hoursSaved: 9,
+        icon: FileText,
+      },
+      {
+        id: "crm_tickets_team",
+        title: "Support Tickets & CRM Team Analytics",
+        subtitle: "Resolve customer support tickets, assign team members & track conversion performance",
+        impactScore: 19,
+        hoursSaved: 10,
+        icon: Headphones,
+      },
+    ],
   },
   {
-    id: "auto_gst",
-    title: "Auto-Calculated GST & Party Ledgers",
-    subtitle: "Instant GSTR-1 / GSTR-3B Excel & JSON ready for your CA",
-    impactScore: 25,
-    hoursAdded: 18,
-    icon: FileText,
+    id: "promotion",
+    name: "Promotions",
+    icon: Megaphone,
+    metricLabel: "Campaign Reach",
+    maxSpeedup: 3.0,
+    features: [
+      {
+        id: "promo_posters",
+        title: "AI Marketing Posters & Offer Creatives",
+        subtitle: "Generate branded sale, product & discount posters with your logo and contact details",
+        impactScore: 22,
+        hoursSaved: 12,
+        icon: Sparkles,
+      },
+      {
+        id: "promo_pamphlets",
+        title: "Digital Pamphlets, Flyers & Catalogues",
+        subtitle: "Design printable & shareable multi-product flyers, rate cards & seasonal pamphlets",
+        impactScore: 20,
+        hoursSaved: 10,
+        icon: ImageIcon,
+      },
+      {
+        id: "promo_whatsapp",
+        title: "WhatsApp Bulk Broadcast & Campaigns",
+        subtitle: "Send festive greetings, new arrivals & offer campaigns to customer segments in 1 click",
+        impactScore: 22,
+        hoursSaved: 14,
+        icon: Send,
+      },
+      {
+        id: "promo_social",
+        title: "Social Launch & Festival Post Studio",
+        subtitle: "Ready-to-post Indian festival, product launch & business update creatives for social media",
+        impactScore: 18,
+        hoursSaved: 9,
+        icon: Megaphone,
+      },
+      {
+        id: "promo_coupons_analytics",
+        title: "Promo Coupons, Offers & Engagement Tracking",
+        subtitle: "Create discount codes, track campaign reach & re-engage inactive buyers automatically",
+        impactScore: 18,
+        hoursSaved: 9,
+        icon: Tag,
+      },
+    ],
   },
 ];
 
-export function LandingInteractiveShowcase() {
-  const [selectedPresetId, setSelectedPresetId] = useState<string>("retail");
-  const [enabledFeatures, setEnabledFeatures] = useState<Record<string, boolean>>({
-    whatsapp_upi: true,
-    gps_attendance: true,
-    auto_reminders: true,
-    auto_gst: true,
-  });
+const INITIAL_ENABLED_FEATURES: Record<string, boolean> = MODULE_PRESETS.reduce(
+  (acc, mod) => {
+    mod.features.forEach((f) => {
+      acc[f.id] = true;
+    });
+    return acc;
+  },
+  {} as Record<string, boolean>
+);
 
-  const currentPreset =
-    BUSINESS_PRESETS.find((p) => p.id === selectedPresetId) || BUSINESS_PRESETS[0];
+export function LandingInteractiveShowcase() {
+  const [selectedModuleId, setSelectedModuleId] = useState<string>("accounting");
+  const [enabledFeatures, setEnabledFeatures] = useState<Record<string, boolean>>(
+    INITIAL_ENABLED_FEATURES
+  );
+
+  const currentModule =
+    MODULE_PRESETS.find((m) => m.id === selectedModuleId) || MODULE_PRESETS[0];
 
   const toggleFeature = (id: string) => {
     setEnabledFeatures((prev) => ({
@@ -134,14 +276,18 @@ export function LandingInteractiveShowcase() {
     }));
   };
 
-  // Compute live interactive efficiency and time savings
-  const activeCount = Object.values(enabledFeatures).filter(Boolean).length;
-  const totalScore = FEATURE_TOGGLES.reduce((acc, feat) => {
+  // Compute live interactive efficiency and time savings for the active module
+  const activeCount = currentModule.features.filter((f) => enabledFeatures[f.id]).length;
+  const efficiencyScore = currentModule.features.reduce((acc, feat) => {
     return acc + (enabledFeatures[feat.id] ? feat.impactScore : 0);
   }, 0);
-  const efficiencyScore = Math.min(99, Math.max(35, totalScore));
-
-  const totalHoursSaved = Math.round(currentPreset.baseHoursSaved * (efficiencyScore / 100));
+  const totalHoursSaved = currentModule.features.reduce((acc, feat) => {
+    return acc + (enabledFeatures[feat.id] ? feat.hoursSaved : 0);
+  }, 0);
+  const speedupValue = (
+    1 +
+    ((currentModule.maxSpeedup - 1) * efficiencyScore) / 100
+  ).toFixed(1);
 
   return (
     <section className="py-8 sm:py-10 bg-gradient-to-b from-[#120a33] via-[#1a0f44] to-[#120a33] text-white relative overflow-hidden border-t border-b border-white/10 shadow-2xl">
@@ -150,63 +296,62 @@ export function LandingInteractiveShowcase() {
       <div className="absolute bottom-0 right-1/4 translate-y-1/2 w-[450px] h-[450px] bg-[#6366f1]/20 rounded-full blur-[120px] pointer-events-none" />
 
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 relative z-10">
-        
-        {/* Section Header (Compact & Clean - Badge Removed) */}
-        <div className="text-center max-w-3xl mx-auto mb-5 sm:mb-6">
-          <h2 className="text-2xl sm:text-3xl lg:text-[34px] font-black tracking-tight text-white leading-tight mb-2">
-            See how much time & money{" "}
+        {/* Section Header */}
+        <div className="text-center max-w-5xl mx-auto mb-5 sm:mb-6">
+          <h2 className="text-xl sm:text-3xl lg:text-[34px] font-black tracking-tight text-white leading-tight mb-2 md:whitespace-nowrap">
+            See how much time &amp; money{" "}
             <span className="bg-gradient-to-r from-[#ffaa47] via-[#ff8522] to-[#e77817] bg-clip-text text-transparent">
-              Aassay Biz saves your business
-            </span>
+              Aassay Biz
+            </span>{" "}
+            saves
           </h2>
-          <p className="text-xs sm:text-sm text-slate-300 max-w-2xl mx-auto font-normal leading-relaxed">
-            Choose your business type and toggle our core automation engines to see your live efficiency score and time savings in action.
+          <p className="text-xs sm:text-sm text-slate-300 max-w-5xl mx-auto font-normal leading-relaxed md:whitespace-nowrap">
+            Explore our 4 core modules and toggle features on or off to see exact monthly hours saved and efficiency gains.
           </p>
         </div>
 
-        {/* 1. Business Type Selector (Compact Segmented Switcher) */}
-        <div className="max-w-xl mx-auto mb-5 p-1 rounded-xl sm:rounded-2xl bg-white/10 border border-white/15 backdrop-blur-md flex flex-row gap-1 shadow-inner overflow-x-auto sm:overflow-visible pb-1 sm:pb-1 scrollbar-none">
-          {BUSINESS_PRESETS.map((preset) => {
-            const Icon = preset.icon;
-            const isSelected = preset.id === selectedPresetId;
+        {/* 1. 4-Module Selector */}
+        <div className="max-w-3xl mx-auto mb-5 p-1 rounded-xl sm:rounded-2xl bg-white/10 border border-white/15 backdrop-blur-md grid grid-cols-2 sm:grid-cols-4 gap-1 shadow-inner">
+          {MODULE_PRESETS.map((mod) => {
+            const Icon = mod.icon;
+            const isSelected = mod.id === selectedModuleId;
             return (
               <button
-                key={preset.id}
-                onClick={() => setSelectedPresetId(preset.id)}
-                className={`flex-1 flex items-center justify-center gap-2 py-2 px-2.5 sm:px-3 rounded-lg sm:rounded-xl text-[11px] sm:text-sm font-bold transition-all duration-200 cursor-pointer whitespace-nowrap ${
+                key={mod.id}
+                onClick={() => setSelectedModuleId(mod.id)}
+                className={`flex items-center justify-center gap-2 py-2 px-2.5 sm:px-3 rounded-lg sm:rounded-xl text-[11px] sm:text-sm font-bold transition-all duration-200 cursor-pointer whitespace-nowrap ${
                   isSelected
                     ? "bg-gradient-to-r from-[#e77817] to-[#ff9438] text-white shadow-md shadow-orange-500/30 scale-[1.01]"
                     : "text-slate-300 hover:text-white hover:bg-white/5"
                 }`}
               >
                 <Icon className="w-3.5 h-3.5 shrink-0" />
-                <span>{preset.name}</span>
+                <span>{mod.name}</span>
               </button>
             );
           })}
         </div>
 
-        {/* 2. Unified Interactive Experience Card (Compact 2-Column Dashboard) */}
-        <div className="rounded-2xl sm:rounded-3xl bg-white/[0.06] border border-white/15 backdrop-blur-xl shadow-2xl p-4 sm:p-5 lg:p-6">
+        {/* 2. Unified Interactive Experience Card */}
+        <div className="rounded-2xl sm:rounded-3xl bg-[#180d40]/85 border border-indigo-400/20 backdrop-blur-xl shadow-2xl p-4 sm:p-5 lg:p-6">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-center">
-            
-            {/* Left Column: Interactive Automation Switches (7 cols) */}
+            {/* Left Column: Interactive Feature Switches (7 cols) */}
             <div className="lg:col-span-7 flex flex-col gap-2.5">
-              <div className="flex items-center justify-between pb-1.5 border-b border-white/10">
+              <div className="flex items-center justify-between pb-2 border-b border-white/10">
                 <div className="flex items-center gap-2">
-                  <SlidersHorizontal className="w-3.5 h-3.5 text-amber-400" />
+                  <LayoutGrid className="w-4 h-4 text-amber-400" />
                   <span className="text-[11px] sm:text-xs font-bold text-white uppercase tracking-wider">
-                    Toggle Automation Engines:
+                    {currentModule.name} Features:
                   </span>
                 </div>
-                <span className="text-[11px] text-slate-400 font-medium">
-                  {activeCount} of {FEATURE_TOGGLES.length} Active
+                <span className="text-[11px] text-slate-300 font-medium">
+                  {activeCount} of {currentModule.features.length} Active
                 </span>
               </div>
 
-              {/* Toggles List (Compact Spacing) */}
-              <div className="space-y-2">
-                {FEATURE_TOGGLES.map((feat) => {
+              {/* Toggles List */}
+              <div className="space-y-2.5">
+                {currentModule.features.map((feat) => {
                   const isEnabled = !!enabledFeatures[feat.id];
                   const Icon = feat.icon;
                   return (
@@ -215,11 +360,11 @@ export function LandingInteractiveShowcase() {
                       onClick={() => toggleFeature(feat.id)}
                       className={`p-2.5 sm:p-3 rounded-xl border transition-all duration-200 cursor-pointer flex items-center justify-between gap-3 group ${
                         isEnabled
-                          ? "bg-white/10 border-amber-400/50 shadow-sm shadow-orange-500/10"
+                          ? "bg-[#221556]/80 border-indigo-400/25 hover:border-amber-400/45 shadow-sm"
                           : "bg-white/5 border-white/10 hover:border-white/20 opacity-60"
                       }`}
                     >
-                      <div className="flex items-center gap-2.5 sm:gap-3">
+                      <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
                         <div
                           className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-colors ${
                             isEnabled
@@ -229,136 +374,120 @@ export function LandingInteractiveShowcase() {
                         >
                           <Icon className="w-4 h-4" />
                         </div>
-                        <div>
+                        <div className="min-w-0">
                           <div className="text-xs sm:text-sm font-bold text-white group-hover:text-amber-200 transition-colors">
                             {feat.title}
                           </div>
-                          <div className="text-[11px] text-slate-300 mt-0.5 line-clamp-1">
+                          <div className="text-[11px] text-slate-300 mt-0.5 line-clamp-2">
                             {feat.subtitle}
                           </div>
                         </div>
                       </div>
 
-                      {/* Interactive iOS-style Toggle Pill */}
-                      <div
-                        className={`w-10 h-5.5 rounded-full transition-colors flex items-center p-0.5 shrink-0 ${
-                          isEnabled ? "bg-[#e77817] justify-end" : "bg-white/20 justify-start"
-                        }`}
-                      >
-                        <div className="w-4.5 h-4.5 rounded-full bg-white shadow-sm flex items-center justify-center">
-                          {isEnabled ? (
-                            <Check className="w-2.5 h-2.5 text-[#e77817] stroke-[3]" />
-                          ) : (
-                            <X className="w-2.5 h-2.5 text-slate-400 stroke-[3]" />
-                          )}
+                      <div className="flex items-center gap-2.5 shrink-0">
+                        <span
+                          className={`hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold font-mono border ${
+                            isEnabled
+                              ? "bg-amber-400/15 text-amber-300 border-amber-400/30"
+                              : "bg-white/5 text-slate-400 border-white/10 line-through"
+                          }`}
+                        >
+                          <Clock className="w-2.5 h-2.5" />
+                          ~{feat.hoursSaved}h/mo
+                        </span>
+
+                        {/* Interactive iOS-style Toggle Pill */}
+                        <div
+                          className={`w-10 h-5.5 rounded-full transition-colors flex items-center p-0.5 shrink-0 ${
+                            isEnabled ? "bg-[#e77817] justify-end" : "bg-white/20 justify-start"
+                          }`}
+                        >
+                          <div className="w-4.5 h-4.5 rounded-full bg-white shadow-sm flex items-center justify-center">
+                            {isEnabled ? (
+                              <Check className="w-2.5 h-2.5 text-[#e77817] stroke-[3]" />
+                            ) : (
+                              <X className="w-2.5 h-2.5 text-slate-400 stroke-[3]" />
+                            )}
+                          </div>
                         </div>
                       </div>
                     </div>
                   );
                 })}
               </div>
-
-              {/* Preset Note */}
-              <div className="text-[11px] text-slate-400 pt-0.5 flex items-center gap-1.5">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                <span>
-                  Tailored for {currentPreset.name}: {currentPreset.sampleCustomer}
-                </span>
-              </div>
             </div>
 
-            {/* Right Column: Live Calculated Business Impact Card (5 cols) */}
-            <div className="lg:col-span-5">
-              <div className="rounded-2xl bg-gradient-to-br from-[#1b0f47] via-[#24135e] to-[#160c38] border border-white/20 p-4 sm:p-5 shadow-2xl relative overflow-hidden">
-                
+            {/* Right Column: Live Calculated Business Benefit Card (5 cols) */}
+            <div className="lg:col-span-5 flex flex-col gap-3.5">
+              <div className="rounded-2xl bg-gradient-to-br from-[#1b0f47] via-[#271565] to-[#2e1657] border border-indigo-400/25 p-5 shadow-2xl relative overflow-hidden">
                 {/* Background soft glow */}
-                <div className="absolute -top-10 -right-10 w-32 h-32 bg-[#ff8522]/25 rounded-full blur-2xl pointer-events-none" />
+                <div className="absolute -top-12 -right-12 w-36 h-36 bg-[#ff8522]/25 rounded-full blur-2xl pointer-events-none" />
 
-                {/* Score Header */}
-                <div className="flex items-center justify-between pb-3 mb-3 border-b border-white/10 relative z-10">
-                  <div className="flex items-center gap-2">
-                    <Gauge className="w-4 h-4 text-amber-400" />
-                    <span className="text-xs font-bold text-white uppercase tracking-wider">
-                      Efficiency Score
-                    </span>
-                  </div>
-                  <div className="px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/30 text-emerald-300 font-mono text-xs font-black">
-                    {efficiencyScore}% Optimized
-                  </div>
+                {/* Benefit Header */}
+                <div className="flex items-center gap-2.5 pb-3.5 mb-3.5 border-b border-white/10 relative z-10">
+                  <BarChart3 className="w-5 h-5 text-amber-400 shrink-0" />
+                  <span className="text-sm font-extrabold text-white uppercase tracking-wider">
+                    Benefit
+                  </span>
                 </div>
 
-                {/* Main Dynamic Metric Callouts (2-Column Compact Grid) */}
-                <div className="grid grid-cols-2 gap-2.5 mb-3 relative z-10">
+                {/* Main Dynamic Metric Callouts (Unified Divided Box) */}
+                <div className="rounded-xl bg-[#190d42]/80 border border-indigo-400/20 p-4 grid grid-cols-2 divide-x divide-white/15 relative z-10">
                   {/* Metric 1: Monthly Hours Saved */}
-                  <div className="p-3 rounded-xl bg-white/5 border border-white/10 flex flex-col justify-between">
-                    <div className="flex items-center justify-between mb-1">
-                      <span className="text-[11px] text-slate-300 font-medium">Time Saved</span>
-                      <Clock className="w-4 h-4 text-amber-400 shrink-0" />
-                    </div>
-                    <div>
-                      <div className="text-xl sm:text-2xl font-black text-amber-400 font-mono">
-                        ~{totalHoursSaved}h/mo
-                      </div>
-                      <div className="text-[10px] text-slate-400 mt-0.5">
-                        ~1.5 workdays / wk
-                      </div>
+                  <div className="pr-3 text-center flex flex-col items-center justify-center">
+                    <Clock className="w-5 h-5 text-amber-400 mb-1.5" />
+                    <span className="text-[11px] sm:text-xs text-slate-300 font-medium">
+                      Time Saved
+                    </span>
+                    <div className="text-2xl sm:text-[26px] font-black text-amber-400 font-mono mt-0.5 leading-tight">
+                      ~{totalHoursSaved}h/mo
                     </div>
                   </div>
 
-                  {/* Metric 2: Faster Cash Inflow */}
-                  <div className="p-3 rounded-xl bg-white/5 border border-white/10 flex flex-col justify-between">
-                    <div className="flex items-center justify-between mb-1">
-                      <span className="text-[11px] text-slate-300 font-medium">Cash Inflow</span>
-                      <TrendingUp className="w-4 h-4 text-emerald-400 shrink-0" />
-                    </div>
-                    <div>
-                      <div className="text-xl sm:text-2xl font-black text-emerald-400 font-mono">
-                        {enabledFeatures.whatsapp_upi ? currentPreset.cashFlowSpeedup : "1.0x"} Faster
-                      </div>
-                      <div className="text-[10px] text-slate-400 mt-0.5">
-                        1-Click UPI QR
-                      </div>
+                  {/* Metric 2: Module Speedup */}
+                  <div className="pl-3 text-center flex flex-col items-center justify-center">
+                    <TrendingUp className="w-5 h-5 text-emerald-400 mb-1.5" />
+                    <span className="text-[11px] sm:text-xs text-slate-300 font-medium">
+                      {currentModule.metricLabel}
+                    </span>
+                    <div className="text-2xl sm:text-[26px] font-black text-emerald-400 font-mono mt-0.5 leading-tight">
+                      {speedupValue}x Faster
                     </div>
                   </div>
                 </div>
+              </div>
 
-                {/* Audit & Compliance Trust Points */}
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 mb-3 pt-2 border-t border-white/10 text-[11px] text-slate-300 relative z-10">
-                  <div className="flex items-center gap-1.5">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                    <span>Zero manual Excel ledger errors</span>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                    <span>100% GST & Audit ready</span>
-                  </div>
-                </div>
-
-                {/* Direct Action CTA Buttons - 100% Visible & Prominent Side-by-Side */}
-                <div className="flex flex-col sm:flex-row gap-2.5 relative z-10 w-full">
-                  <Link
-                    to="/book-demo"
-                    className="w-full flex-1 h-12 bg-gradient-to-r from-[#e77817] to-[#ff8522] hover:from-[#d46a0f] hover:to-[#ea7617] text-white font-extrabold text-sm rounded-xl shadow-lg shadow-orange-500/25 flex items-center justify-center gap-2 transition-all hover:scale-[1.01] active:scale-[0.99] text-center"
-                  >
+              {/* Stacked Full-Width CTA Buttons (Outside Benefit Box) */}
+              <div className="flex flex-col gap-3 w-full">
+                <Link
+                  to="/book-demo"
+                  className="w-full h-12 px-4 bg-gradient-to-r from-[#e77817] to-[#ff9438] hover:from-[#d46a0f] hover:to-[#ea7617] text-white font-extrabold text-sm rounded-xl shadow-lg shadow-orange-500/25 flex items-center justify-between transition-all hover:scale-[1.01] active:scale-[0.99]"
+                >
+                  <span className="w-4 shrink-0" />
+                  <span className="flex items-center gap-2">
+                    <Video className="w-4 h-4 shrink-0" />
                     <span>Book Free Live Demo</span>
-                    <ArrowRight className="w-4 h-4 shrink-0" />
-                  </Link>
+                  </span>
+                  <ArrowRight className="w-4 h-4 shrink-0" />
+                </Link>
 
-                  <Link
-                    to="/pricing"
-                    className="w-full flex-1 h-12 bg-white/10 hover:bg-white/20 border border-white/20 hover:border-white/30 text-white font-bold text-sm rounded-xl flex items-center justify-center transition-all text-center"
-                  >
-                    <span>Explore Plans & Pricing</span>
-                  </Link>
-                </div>
-
+                <Link
+                  to="/pricing"
+                  className="w-full h-12 px-4 bg-gradient-to-r from-[#4f46e5] to-[#6366f1] hover:from-[#4338ca] hover:to-[#4f46e5] text-white font-bold text-sm rounded-xl shadow-lg shadow-indigo-500/25 flex items-center justify-between transition-all hover:scale-[1.01] active:scale-[0.99]"
+                >
+                  <span className="w-4 shrink-0" />
+                  <span className="flex items-center gap-2">
+                    <BarChart3 className="w-4 h-4 shrink-0" />
+                    <span>Explore Plans &amp; Pricing</span>
+                  </span>
+                  <ArrowRight className="w-4 h-4 shrink-0" />
+                </Link>
               </div>
             </div>
-
           </div>
         </div>
-
       </div>
     </section>
   );
 }
+

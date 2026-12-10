@@ -63,6 +63,7 @@ const empty = {
   grant_portal_access: false, portal_password: "",
   task_access: false,
   expense_access: false,
+  include_holidays_in_pay: false,
   weekly_offs: [],
 };
 
@@ -355,13 +356,13 @@ export default function EmployeesPage() {
       if (empsRes.error) {
         toast({ title: "Failed to load", description: empsRes.error.message, variant: "destructive" });
       } else {
-        setRows(empsRes.data || []);
+        setRows((empsRes.data || []).filter((e: any) => e.is_active !== false));
       }
       setShifts(shiftsRes.data || []);
 
       if (orgRes.data) {
         setOrganization(orgRes.data);
-        setDailyWagesEnabled(orgRes.data.daily_wages_enabled !== false);
+        setDailyWagesEnabled(!!orgRes.data.daily_wages_enabled);
       }
     } catch (err: any) {
       console.error(err);
@@ -372,17 +373,26 @@ export default function EmployeesPage() {
 
   useEffect(() => { load(); }, [org?.id]);
 
+  useEffect(() => {
+    if (org) {
+      setDailyWagesEnabled(!!(org as any).daily_wages_enabled);
+    }
+  }, [(org as any)?.daily_wages_enabled]);
+
   const toggleDailyWages = async (enabled: boolean) => {
     if (!org?.id) return;
     setDailyWagesEnabled(enabled);
     const { error } = await (supabase as any).from("organizations").update({ daily_wages_enabled: enabled }).eq("id", org.id);
-    if (!error) {
-      setOrganization({ ...org, daily_wages_enabled: enabled } as any);
-      toast({
-        title: enabled ? "Daily & Hourly Wagers Activated" : "Daily & Hourly Wagers Deactivated",
-        description: enabled ? "You can now add daily and hourly wage workers." : "Daily wages features hidden.",
-      });
+    if (error) {
+      setDailyWagesEnabled(!enabled);
+      toast({ title: "Failed to update Daily Wages setting", description: error.message, variant: "destructive" });
+      return;
     }
+    setOrganization({ ...org, daily_wages_enabled: enabled } as any);
+    toast({
+      title: enabled ? "Daily & Hourly Wagers Activated" : "Daily & Hourly Wagers Deactivated",
+      description: enabled ? "You can now add daily and hourly wage workers." : "Daily wages features turned off.",
+    });
   };
 
   const openNew = (presetType: "monthly" | "daily" | "hourly" = "monthly") => {
@@ -443,6 +453,7 @@ export default function EmployeesPage() {
       pt_amount: String((e.salary_structure as any)?.pt_amount ?? 200),
       grant_portal_access: false,
       portal_password: "",
+      include_holidays_in_pay: !!(e.salary_structure as any)?.include_holidays_in_pay,
       weekly_offs: e.weekly_offs || [],
     });
     // Fetch current shift assignment for this employee
@@ -550,6 +561,9 @@ export default function EmployeesPage() {
       weekly_offs: (org as any).enable_individual_week_offs ? (form.weekly_offs || []) : null,
       salary_structure: {
         ...existingStructure,
+        daily_rate: Number(form.daily_rate) || 0,
+        hourly_rate: Number(form.hourly_rate) || 0,
+        include_holidays_in_pay: !!form.include_holidays_in_pay,
         monthly_gross: wageType === "monthly" ? (Number(form.monthly_salary) || 0) : existingStructure.monthly_gross,
         overtime_rate_per_hour: existingStructure.overtime_rate_per_hour ? Number(existingStructure.overtime_rate_per_hour) : 0,
         basic_percent: Number(form.basic_percent) || 50,
@@ -762,15 +776,30 @@ export default function EmployeesPage() {
   };
 
   const remove = async (id: string) => {
-    if (!confirm("Delete this staff member? Their attendance records will also be removed.")) return;
+    if (!confirm("Remove this staff member? Past attendance & salary history will be preserved for previous months.")) return;
     try {
       await supabase.rpc("delete_attendance_portal_access", { p_employee_id: id });
     } catch (e) {
       console.warn("delete_attendance_portal_access warning:", e);
     }
-    const { error } = await (supabase as any).from("employees").delete().eq("id", id);
-    if (error) toast({ title: "Delete failed", description: error.message, variant: "destructive" });
-    else { toast({ title: "Deleted" }); load(); }
+    const targetEmp = rows.find((r) => r.id === id);
+    const existingStruct = (targetEmp?.salary_structure && typeof targetEmp.salary_structure === "object")
+      ? targetEmp.salary_structure
+      : {};
+    const leftDate = format(new Date(), "yyyy-MM-dd");
+    const { error } = await (supabase as any)
+      .from("employees")
+      .update({
+        is_active: false,
+        auth_user_id: null,
+        salary_structure: {
+          ...existingStruct,
+          left_date: leftDate,
+        },
+      })
+      .eq("id", id);
+    if (error) toast({ title: "Remove failed", description: error.message, variant: "destructive" });
+    else { toast({ title: "Staff member removed", description: "Past attendance & salary records remain preserved." }); load(); }
   };
 
 
@@ -1003,16 +1032,27 @@ export default function EmployeesPage() {
                     </div>
                   </TableCell>
                 </TableRow>
-              ) : filteredRows.map((e) => (
-                <TableRow key={e.id}>
+              ) : filteredRows.map((e) => {
+                const isWager = e.wage_type === "daily" || e.wage_type === "hourly";
+                const isWagerDisabled = isWager && !dailyWagesEnabled;
+                return (
+                <TableRow
+                  key={e.id}
+                  className={isWagerDisabled ? "bg-slate-100/80 dark:bg-slate-900/50 text-muted-foreground opacity-55 grayscale" : ""}
+                >
                   <TableCell className="font-medium">
-                    <div className="flex items-center gap-2">
-                      <span className="font-semibold text-foreground">{e.name}</span>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className={isWagerDisabled ? "font-semibold text-muted-foreground" : "font-semibold text-foreground"}>{e.name}</span>
                       {e.wage_type === "daily" && (
                         <Badge variant="outline" className="bg-amber-50 text-amber-800 border-amber-300 text-[10px] py-0 font-bold">Daily Wager</Badge>
                       )}
                       {e.wage_type === "hourly" && (
                         <Badge variant="outline" className="bg-purple-50 text-purple-800 border-purple-300 text-[10px] py-0 font-bold">Hourly Wager</Badge>
+                      )}
+                      {isWagerDisabled && (
+                        <Badge variant="outline" className="bg-slate-200 text-slate-700 border-slate-300 text-[10px] py-0 font-semibold">
+                          Portal Off
+                        </Badge>
                       )}
                     </div>
                   </TableCell>
@@ -1036,18 +1076,21 @@ export default function EmployeesPage() {
                   <TableCell>
                     {e.auth_user_id ? (
                       <div className="flex flex-col gap-1">
-                        <span className="text-green-600 text-xs font-medium flex items-center gap-1">✓ Active</span>
+                        <span className={isWagerDisabled ? "text-slate-500 text-xs font-medium flex items-center gap-1" : "text-green-600 text-xs font-medium flex items-center gap-1"}>
+                          {isWagerDisabled ? "Paused (Daily Wage Off)" : "✓ Active"}
+                        </span>
                         <Button
                           size="sm"
                           variant="outline"
-                          className="text-xs h-7 border-amber-400 text-amber-700 hover:bg-amber-50"
+                          disabled={isWagerDisabled}
+                          className="text-xs h-7 border-amber-400 text-amber-700 hover:bg-amber-50 disabled:opacity-50"
                           onClick={() => { setResetEmp(e); setResetNewPassword(""); }}
                         >
                           <KeyRound className="h-3 w-3 mr-1" /> Reset Pass
                         </Button>
                       </div>
                     ) : (
-                      <Button size="sm" variant="outline" className="text-xs h-7" onClick={() => { setPortalEmp(e); setPortalEmail(e.email || ""); setPortalPassword(""); }}>
+                      <Button size="sm" variant="outline" disabled={isWagerDisabled} className="text-xs h-7 disabled:opacity-50" onClick={() => { setPortalEmp(e); setPortalEmail(e.email || ""); setPortalPassword(""); }}>
                         <KeyRound className="h-3 w-3 mr-1 text-primary" /> Grant Access
                       </Button>
                     )}
@@ -1078,11 +1121,12 @@ export default function EmployeesPage() {
                             <Button
                               size="sm"
                               variant="ghost"
+                              disabled={isWagerDisabled}
                               onClick={() => {
                                 setAccessModalEmp(e);
                                 setIsAccessModalOpen(true);
                               }}
-                              className="h-6 px-1.5 text-[10px] font-semibold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800/60 rounded"
+                              className="h-6 px-1.5 text-[10px] font-semibold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800/60 rounded disabled:opacity-50"
                             >
                               <SlidersHorizontal className="w-2.5 h-2.5 mr-1" /> Reassign Access
                             </Button>
@@ -1091,12 +1135,26 @@ export default function EmployeesPage() {
                       );
                     })()}
                   </TableCell>
-                  <TableCell>{e.is_active ? <span className="text-green-600 text-xs font-medium">Active</span> : <span className="text-muted-foreground text-xs">Inactive</span>}</TableCell>
+                  <TableCell>
+                    {isWagerDisabled ? (
+                      <span className="text-slate-500 text-xs font-medium">Disabled (Off)</span>
+                    ) : e.is_active ? (
+                      <span className="text-green-600 text-xs font-medium">Active</span>
+                    ) : (
+                      <span className="text-muted-foreground text-xs">Inactive</span>
+                    )}
+                  </TableCell>
                   <TableCell>
                     <div className="flex gap-1 justify-end">
-                      <Button size="icon" variant="ghost" asChild title="Documents">
-                        <NavLink to={`/employees/${e.id}/documents`}><FileText className="h-4 w-4" /></NavLink>
-                      </Button>
+                      {isWagerDisabled ? (
+                        <Button size="icon" variant="ghost" disabled title="Daily Wages System is off">
+                          <FileText className="h-4 w-4" />
+                        </Button>
+                      ) : (
+                        <Button size="icon" variant="ghost" asChild title="Documents">
+                          <NavLink to={`/employees/${e.id}/documents`}><FileText className="h-4 w-4" /></NavLink>
+                        </Button>
+                      )}
                       {(!e.wage_type || e.wage_type === "monthly") && (
                         <Button
                           size="icon"
@@ -1110,12 +1168,15 @@ export default function EmployeesPage() {
                           <Calculator className="h-4 w-4 text-emerald-600" />
                         </Button>
                       )}
-                      <Button size="icon" variant="ghost" onClick={() => openEdit(e)}><Pencil className="h-4 w-4" /></Button>
+                      <Button size="icon" variant="ghost" disabled={isWagerDisabled} onClick={() => openEdit(e)} title={isWagerDisabled ? "Daily Wages System is off" : "Edit"}>
+                        <Pencil className="h-4 w-4" />
+                      </Button>
                       {((org as any)?.enable_individual_week_offs) && (
                         <Button
                           size="icon"
                           variant="ghost"
-                          title="Change Week Off"
+                          disabled={isWagerDisabled}
+                          title={isWagerDisabled ? "Daily Wages System is off" : "Change Week Off"}
                           onClick={() => {
                             setWeekOffEmp(e);
                             setQuickWeekOffs(e.weekly_offs || []);
@@ -1124,11 +1185,11 @@ export default function EmployeesPage() {
                           <CalendarCheck className="h-4 w-4 text-blue-600" />
                         </Button>
                       )}
-                      <Button size="icon" variant="ghost" onClick={() => remove(e.id)}><Trash2 className="h-4 w-4" /></Button>
+                      <Button size="icon" variant="ghost" onClick={() => remove(e.id)} title="Delete"><Trash2 className="h-4 w-4" /></Button>
                     </div>
                   </TableCell>
                 </TableRow>
-              ))}
+              );})}
             </TableBody>
           </Table>
         </CardContent>
@@ -1292,6 +1353,21 @@ export default function EmployeesPage() {
                   <Label>Paid Leaves / Month</Label>
                   <Input type="number" step="0.5" value={form.paid_leaves_per_month} onChange={(e) => setForm({ ...form, paid_leaves_per_month: e.target.value })} />
                 </div>
+                <div className="col-span-2 flex items-center justify-between p-3 rounded-lg border bg-amber-50/50 dark:bg-amber-950/20 border-amber-200 dark:border-amber-900">
+                  <div>
+                    <Label htmlFor="emp-include-holidays" className="text-xs font-semibold cursor-pointer">
+                      Include Company Holidays in Total Paid Days
+                    </Label>
+                    <p className="text-[11px] text-muted-foreground">
+                      When enabled, company holidays &amp; weekly offs are paid (synced with Salary Config).
+                    </p>
+                  </div>
+                  <Switch
+                    id="emp-include-holidays"
+                    checked={!!form.include_holidays_in_pay}
+                    onCheckedChange={(v) => setForm({ ...form, include_holidays_in_pay: v })}
+                  />
+                </div>
               </>
             ) : form.wage_type === "hourly" ? (
               <>
@@ -1303,6 +1379,21 @@ export default function EmployeesPage() {
                 <div className="col-span-1">
                   <Label>Paid Leaves / Month</Label>
                   <Input type="number" step="0.5" value={form.paid_leaves_per_month} onChange={(e) => setForm({ ...form, paid_leaves_per_month: e.target.value })} />
+                </div>
+                <div className="col-span-2 flex items-center justify-between p-3 rounded-lg border bg-purple-50/50 dark:bg-purple-950/20 border-purple-200 dark:border-purple-900">
+                  <div>
+                    <Label htmlFor="emp-include-holidays-hr" className="text-xs font-semibold cursor-pointer">
+                      Include Company Holidays in Total Paid Days
+                    </Label>
+                    <p className="text-[11px] text-muted-foreground">
+                      When enabled, company holidays &amp; weekly offs are included (synced with Salary Config).
+                    </p>
+                  </div>
+                  <Switch
+                    id="emp-include-holidays-hr"
+                    checked={!!form.include_holidays_in_pay}
+                    onCheckedChange={(v) => setForm({ ...form, include_holidays_in_pay: v })}
+                  />
                 </div>
               </>
             ) : (

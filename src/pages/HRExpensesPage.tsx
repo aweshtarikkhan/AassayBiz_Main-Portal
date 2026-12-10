@@ -12,6 +12,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
@@ -55,7 +56,9 @@ import {
   ArrowDown,
   Plus,
   RotateCcw,
-  Trash2
+  Trash2,
+  Wallet,
+  AlertTriangle
 } from "lucide-react";
 import { format, parseISO } from "date-fns";
 
@@ -156,6 +159,24 @@ export default function HRExpensesPage() {
   });
   const [newStatusInput, setNewStatusInput] = useState("");
 
+  // Employee Advance Payment / Budget Allotment
+  const ADVANCE_DISBURSE_CATEGORY = "Advance Payment";
+  interface AdvanceAllotment {
+    employee_id: string;
+    employee_name: string;
+    allotted_amount: number;
+    remaining_balance: number;
+    threshold_amount: number;
+    updated_at: string;
+  }
+  const [advancePaymentEnabled, setAdvancePaymentEnabled] = useState(false);
+  const [advanceAllotments, setAdvanceAllotments] = useState<Record<string, AdvanceAllotment>>({});
+  const [advEmployeeId, setAdvEmployeeId] = useState("");
+  const [advAmount, setAdvAmount] = useState("");
+  const [advThreshold, setAdvThreshold] = useState("");
+  const [savingAdvance, setSavingAdvance] = useState(false);
+  const [selectedBudgetEmp, setSelectedBudgetEmp] = useState<AdvanceAllotment | null>(null);
+
   // Table Column Sorting
   type SortField =
     | "date"
@@ -246,24 +267,38 @@ export default function HRExpensesPage() {
         setVehicleRates(rateMap);
       }
 
-      // 2b. Fetch Disbursement Workflow Statuses from Org Preferences if available
+      // 2b. Fetch Disbursement Workflow Statuses & Advance Payment Config from Org Preferences
       try {
         const { data: orgData } = await supabase
           .from("organizations")
           .select("invoice_preferences")
           .eq("id", currentOrg.id)
           .maybeSingle();
-        if (
-          orgData?.invoice_preferences?.disbursement_statuses &&
-          Array.isArray(orgData.invoice_preferences.disbursement_statuses) &&
-          orgData.invoice_preferences.disbursement_statuses.length > 0
-        ) {
-          setDisbursementStatuses(orgData.invoice_preferences.disbursement_statuses);
-          localStorage.setItem(
-            `hr_disburse_statuses_${currentOrg.id}`,
-            JSON.stringify(orgData.invoice_preferences.disbursement_statuses)
-          );
+        const prefs = (orgData?.invoice_preferences as any) || {};
+        const advEnabled = Boolean(prefs.advance_payment_enabled);
+        setAdvancePaymentEnabled(advEnabled);
+        setAdvanceAllotments(
+          prefs.advance_payment_allotments && typeof prefs.advance_payment_allotments === "object"
+            ? prefs.advance_payment_allotments
+            : {}
+        );
+
+        let loadedStatuses =
+          Array.isArray(prefs.disbursement_statuses) && prefs.disbursement_statuses.length > 0
+            ? [...prefs.disbursement_statuses]
+            : [...DEFAULT_DISBURSE_STATUSES];
+
+        if (advEnabled && !loadedStatuses.includes(ADVANCE_DISBURSE_CATEGORY)) {
+          loadedStatuses.push(ADVANCE_DISBURSE_CATEGORY);
+        } else if (!advEnabled) {
+          loadedStatuses = loadedStatuses.filter((s) => s !== ADVANCE_DISBURSE_CATEGORY);
         }
+
+        setDisbursementStatuses(loadedStatuses);
+        localStorage.setItem(
+          `hr_disburse_statuses_${currentOrg.id}`,
+          JSON.stringify(loadedStatuses)
+        );
       } catch (prefErr) {
         console.warn("Could not load disbursement statuses from org preferences:", prefErr);
       }
@@ -447,6 +482,161 @@ export default function HRExpensesPage() {
     }
   };
 
+  // Toggle Advance Payment feature in Settings (auto-creates/removes "Advance Payment" disburse category)
+  const handleToggleAdvancePayment = async (enabled: boolean) => {
+    if (!currentOrg?.id) return;
+    setSavingAdvance(true);
+    try {
+      let nextStatuses = [...disbursementStatuses];
+      if (enabled && !nextStatuses.includes(ADVANCE_DISBURSE_CATEGORY)) {
+        nextStatuses.push(ADVANCE_DISBURSE_CATEGORY);
+      } else if (!enabled) {
+        nextStatuses = nextStatuses.filter((s) => s !== ADVANCE_DISBURSE_CATEGORY);
+      }
+
+      const { data: orgRow } = await supabase
+        .from("organizations")
+        .select("invoice_preferences")
+        .eq("id", currentOrg.id)
+        .maybeSingle();
+      const currPrefs = (orgRow?.invoice_preferences as any) || {};
+      const updatedPrefs = {
+        ...currPrefs,
+        advance_payment_enabled: enabled,
+        disbursement_statuses: nextStatuses,
+      };
+
+      const { error } = await supabase
+        .from("organizations")
+        .update({ invoice_preferences: updatedPrefs })
+        .eq("id", currentOrg.id);
+      if (error) throw error;
+
+      setAdvancePaymentEnabled(enabled);
+      if (!enabled && activeTab === "budget") {
+        setActiveTab("pending");
+      }
+      setDisbursementStatuses(nextStatuses);
+      localStorage.setItem(`hr_disburse_statuses_${currentOrg.id}`, JSON.stringify(nextStatuses));
+      useAppStore.getState().setOrganization({ ...currentOrg, invoice_preferences: updatedPrefs });
+
+      toast({
+        title: enabled ? "Advance Payment Enabled" : "Advance Payment Disabled",
+        description: enabled
+          ? '"Advance Payment" category has been automatically created for allotted employees.'
+          : '"Advance Payment" category removed from disbursement options.',
+      });
+    } catch (err: any) {
+      toast({ title: "Update Failed", description: err.message, variant: "destructive" });
+    } finally {
+      setSavingAdvance(false);
+    }
+  };
+
+  // Allot or Update Employee Advance Amount & Threshold
+  const handleSaveEmployeeAdvance = async () => {
+    if (!currentOrg?.id) return;
+    const amt = parseFloat(advAmount) || 0;
+    const thresh = parseFloat(advThreshold) || 0;
+    if (!advEmployeeId) {
+      toast({ title: "Select Employee", description: "Please select an employee first.", variant: "destructive" });
+      return;
+    }
+    if (amt <= 0) {
+      toast({ title: "Invalid Amount", description: "Please enter an advance amount greater than ₹0.", variant: "destructive" });
+      return;
+    }
+    if (thresh < 0) {
+      toast({ title: "Invalid Threshold", description: "Threshold amount cannot be negative.", variant: "destructive" });
+      return;
+    }
+
+    setSavingAdvance(true);
+    try {
+      const empObj = employees.find((e) => e.id === advEmployeeId);
+      const empName = empObj?.name || advanceAllotments[advEmployeeId]?.employee_name || "Employee";
+      const existing = advanceAllotments[advEmployeeId];
+      const delta = existing ? amt - Number(existing.allotted_amount || 0) : amt;
+      const newRemaining = existing
+        ? Math.max(0, Math.round((Number(existing.remaining_balance || 0) + delta) * 100) / 100)
+        : amt;
+
+      const nextAllotments: Record<string, AdvanceAllotment> = {
+        ...advanceAllotments,
+        [advEmployeeId]: {
+          employee_id: advEmployeeId,
+          employee_name: empName,
+          allotted_amount: amt,
+          remaining_balance: newRemaining,
+          threshold_amount: thresh,
+          updated_at: new Date().toISOString(),
+        },
+      };
+
+      const { data: orgRow } = await supabase
+        .from("organizations")
+        .select("invoice_preferences")
+        .eq("id", currentOrg.id)
+        .maybeSingle();
+      const currPrefs = (orgRow?.invoice_preferences as any) || {};
+      const updatedPrefs = { ...currPrefs, advance_payment_allotments: nextAllotments };
+
+      const { error } = await supabase
+        .from("organizations")
+        .update({ invoice_preferences: updatedPrefs })
+        .eq("id", currentOrg.id);
+      if (error) throw error;
+
+      setAdvanceAllotments(nextAllotments);
+      useAppStore.getState().setOrganization({ ...currentOrg, invoice_preferences: updatedPrefs });
+      setAdvEmployeeId("");
+      setAdvAmount("");
+      setAdvThreshold("");
+
+      toast({
+        title: existing ? "Advance Budget Updated" : "Advance Budget Allotted",
+        description: `${empName}: Allotted ₹${amt.toLocaleString("en-IN")} (Remaining: ₹${newRemaining.toLocaleString("en-IN")}, Alert below: ₹${thresh.toLocaleString("en-IN")}).`,
+      });
+    } catch (err: any) {
+      toast({ title: "Save Failed", description: err.message, variant: "destructive" });
+    } finally {
+      setSavingAdvance(false);
+    }
+  };
+
+  // Remove Employee Advance Allotment
+  const handleRemoveEmployeeAdvance = async (empId: string) => {
+    if (!currentOrg?.id) return;
+    setSavingAdvance(true);
+    try {
+      const nextAllotments = { ...advanceAllotments };
+      const removedName = nextAllotments[empId]?.employee_name || "Employee";
+      delete nextAllotments[empId];
+
+      const { data: orgRow } = await supabase
+        .from("organizations")
+        .select("invoice_preferences")
+        .eq("id", currentOrg.id)
+        .maybeSingle();
+      const currPrefs = (orgRow?.invoice_preferences as any) || {};
+      const updatedPrefs = { ...currPrefs, advance_payment_allotments: nextAllotments };
+
+      const { error } = await supabase
+        .from("organizations")
+        .update({ invoice_preferences: updatedPrefs })
+        .eq("id", currentOrg.id);
+      if (error) throw error;
+
+      setAdvanceAllotments(nextAllotments);
+      useAppStore.getState().setOrganization({ ...currentOrg, invoice_preferences: updatedPrefs });
+      toast({ title: "Advance Removed", description: `Advance allotment removed for ${removedName}.` });
+    } catch (err: any) {
+      toast({ title: "Remove Failed", description: err.message, variant: "destructive" });
+    } finally {
+      setSavingAdvance(false);
+    }
+  };
+
   // Save Vehicle Rates
   const handleSaveRates = async () => {
     if (!currentOrg?.id) return;
@@ -455,7 +645,6 @@ export default function HRExpensesPage() {
       const updates = [
         { org_id: currentOrg.id, vehicle_type: "bike", rate_per_km: Number(vehicleRates.bike) || 3.50 },
         { org_id: currentOrg.id, vehicle_type: "car", rate_per_km: Number(vehicleRates.car) || 8.00 },
-        { org_id: currentOrg.id, vehicle_type: "auto", rate_per_km: Number(vehicleRates.auto) || 5.00 },
       ];
 
       for (const item of updates) {
@@ -535,14 +724,14 @@ export default function HRExpensesPage() {
     return items;
   };
 
-  // Approve single expense
+  // Approve single expense (with automatic Advance Payment deduction & threshold alert)
   const handleApprove = async (exp: ExpenseItem, approvedAmt?: number) => {
     setActionLoading(true);
     try {
       const finalAmt = approvedAmt !== undefined ? approvedAmt : exp.amount;
       const nowIso = new Date().toISOString();
       const isPartial = Number(finalAmt) < Number(exp.amount);
-      const nextHistory = [
+      const nextHistory: any[] = [
         ...getExpenseTimeline(exp),
         {
           at: nowIso,
@@ -552,6 +741,67 @@ export default function HRExpensesPage() {
           details: `Approved ₹${Number(finalAmt).toLocaleString("en-IN")} of ₹${Number(exp.amount).toLocaleString("en-IN")}`,
         },
       ];
+
+      // Check if employee has Advance Payment allotted
+      const empAllot = advancePaymentEnabled && exp.employee_id ? advanceAllotments[exp.employee_id] : undefined;
+      let advanceNote = "";
+      let lowBalanceAlertMsg = "";
+
+      if (empAllot && currentOrg?.id) {
+        const prevBal = Number(empAllot.remaining_balance || 0);
+        const deducted = Math.min(prevBal, Number(finalAmt));
+        const newBal = Math.max(0, Math.round((prevBal - Number(finalAmt)) * 100) / 100);
+
+        nextHistory.push({
+          at: nowIso,
+          actor: "System (Advance Ledger)",
+          role: "system",
+          action: "Deducted from Employee Advance",
+          details: `Deducted ₹${deducted.toLocaleString("en-IN")} from advance balance • Remaining: ₹${newBal.toLocaleString("en-IN")}`,
+        });
+
+        const nextAllotments: Record<string, AdvanceAllotment> = {
+          ...advanceAllotments,
+          [exp.employee_id]: {
+            ...empAllot,
+            remaining_balance: newBal,
+            updated_at: nowIso,
+          },
+        };
+
+        const { data: orgRow } = await supabase
+          .from("organizations")
+          .select("invoice_preferences")
+          .eq("id", currentOrg.id)
+          .maybeSingle();
+        const currPrefs = (orgRow?.invoice_preferences as any) || {};
+        const updatedPrefs = { ...currPrefs, advance_payment_allotments: nextAllotments };
+        await supabase
+          .from("organizations")
+          .update({ invoice_preferences: updatedPrefs })
+          .eq("id", currentOrg.id);
+
+        setAdvanceAllotments(nextAllotments);
+        useAppStore.getState().setOrganization({ ...currentOrg, invoice_preferences: updatedPrefs });
+        advanceNote = ` • Advance remaining: ₹${newBal.toLocaleString("en-IN")}`;
+
+        if (empAllot.threshold_amount > 0 && newBal <= empAllot.threshold_amount) {
+          const empName = exp.employees?.name || empAllot.employee_name || "Employee";
+          lowBalanceAlertMsg = `${empName}'s advance balance is ₹${newBal.toLocaleString("en-IN")} (below threshold ₹${empAllot.threshold_amount.toLocaleString("en-IN")}).`;
+          try {
+            await supabase.from("notifications").insert({
+              org_id: currentOrg.id,
+              title: "Low Advance Balance Alert",
+              message: lowBalanceAlertMsg,
+              type: "warning",
+              is_read: false,
+            } as any);
+          } catch (notifErr) {
+            console.warn("Low advance balance notification insert error:", notifErr);
+          }
+        }
+      }
+
       const { error } = await supabase
         .from("employee_expenses")
         .update({
@@ -567,8 +817,16 @@ export default function HRExpensesPage() {
 
       toast({
         title: "Expense Approved",
-        description: `₹${finalAmt.toLocaleString("en-IN")} approved for ${exp.employees?.name || "employee"}.`,
+        description: `₹${finalAmt.toLocaleString("en-IN")} approved for ${exp.employees?.name || "employee"}${advanceNote}.`,
       });
+
+      if (lowBalanceAlertMsg) {
+        toast({
+          title: "⚠️ Low Advance Balance Alert",
+          description: lowBalanceAlertMsg,
+          variant: "destructive",
+        });
+      }
 
       // Local state update
       setExpenses((prev) =>
@@ -856,6 +1114,104 @@ export default function HRExpensesPage() {
     document.body.removeChild(link);
   };
 
+  // Export All Employee Budgets to CSV
+  const handleExportAllBudgetsCSV = () => {
+    const list = Object.values(advanceAllotments);
+    const headers = [
+      "Employee Name",
+      "Allotted Budget (INR)",
+      "Used / Deducted (INR)",
+      "Remaining Balance (INR)",
+      "Alert Threshold (INR)",
+      "Status",
+      "Total Claims Count",
+    ];
+    const rows = list.map((a) => {
+      const used = Math.max(0, Math.round((Number(a.allotted_amount || 0) - Number(a.remaining_balance || 0)) * 100) / 100);
+      const isLow = a.threshold_amount > 0 && a.remaining_balance <= a.threshold_amount;
+      const empClaimsCount = expenses.filter((e) => e.employee_id === a.employee_id).length;
+      return [
+        `"${(a.employee_name || "").replace(/"/g, '""')}"`,
+        a.allotted_amount,
+        used,
+        a.remaining_balance,
+        a.threshold_amount,
+        isLow ? "Low Balance" : "Healthy",
+        empClaimsCount,
+      ];
+    });
+    const csvContent = "data:text/csv;charset=utf-8," + [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
+    const link = document.createElement("a");
+    link.setAttribute("href", encodeURI(csvContent));
+    link.setAttribute("download", `Employee_Advance_Budgets_${format(new Date(), "yyyy-MM-dd")}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  // Export Single Employee Budget & Claims to CSV
+  const handleExportEmployeeBudgetCSV = (allot: AdvanceAllotment) => {
+    const empClaims = expenses.filter((e) => e.employee_id === allot.employee_id);
+    const used = Math.max(0, Math.round((Number(allot.allotted_amount || 0) - Number(allot.remaining_balance || 0)) * 100) / 100);
+    const headers = [
+      "Employee Name",
+      "Allotted Budget (INR)",
+      "Used (INR)",
+      "Remaining Balance (INR)",
+      "Threshold (INR)",
+      "Claim No",
+      "Expense Date",
+      "Category",
+      "Type",
+      "Claim Amount (INR)",
+      "Approved Amount (INR)",
+      "Status",
+      "Description",
+    ];
+    const rows =
+      empClaims.length > 0
+        ? empClaims.map((c) => [
+            `"${(allot.employee_name || "").replace(/"/g, '""')}"`,
+            allot.allotted_amount,
+            used,
+            allot.remaining_balance,
+            allot.threshold_amount,
+            c.claim_number || "",
+            c.expense_date,
+            `"${(c.category_name || "").replace(/"/g, '""')}"`,
+            c.expense_type,
+            c.amount,
+            c.approved_amount !== undefined && c.approved_amount !== null ? c.approved_amount : "",
+            c.status,
+            `"${(c.description || "").replace(/"/g, '""')}"`,
+          ])
+        : [
+            [
+              `"${(allot.employee_name || "").replace(/"/g, '""')}"`,
+              allot.allotted_amount,
+              used,
+              allot.remaining_balance,
+              allot.threshold_amount,
+              "",
+              "",
+              "",
+              "",
+              0,
+              0,
+              "No Claims Yet",
+              "",
+            ],
+          ];
+    const csvContent = "data:text/csv;charset=utf-8," + [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
+    const link = document.createElement("a");
+    link.setAttribute("href", encodeURI(csvContent));
+    const safeName = (allot.employee_name || "Employee").replace(/[^a-zA-Z0-9_-]/g, "_");
+    link.setAttribute("download", `${safeName}_Budget_Claims_${format(new Date(), "yyyy-MM-dd")}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
   // Normalize sub-entries inside a monthly Local or Outstation card (with legacy 1-entry fallback)
   const getNormalizedEntries = (exp: ExpenseItem | null | undefined): any[] => {
     if (!exp) return [];
@@ -1135,6 +1491,38 @@ export default function HRExpensesPage() {
         </Card>
       </div>
 
+      {/* Low Advance Balance Threshold Alert Banner */}
+      {advancePaymentEnabled && (() => {
+        const lowList = Object.values(advanceAllotments).filter(
+          (a) => a.threshold_amount > 0 && a.remaining_balance <= a.threshold_amount
+        );
+        if (lowList.length === 0) return null;
+        return (
+          <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-300 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5">
+              <AlertTriangle className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
+              <div className="text-xs text-amber-950">
+                <span className="font-bold block">Low Advance Balance Alert ({lowList.length})</span>
+                <span>
+                  {lowList
+                    .map((a) => `${a.employee_name}: ₹${a.remaining_balance.toLocaleString("en-IN")} left (Threshold: ₹${a.threshold_amount.toLocaleString("en-IN")})`)
+                    .join(" • ")}
+                </span>
+              </div>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setActiveTab("budget")}
+              className="h-8 text-xs border-amber-400 bg-white text-amber-900 hover:bg-amber-100 shrink-0 font-semibold"
+            >
+              View in Budget Tab
+            </Button>
+          </div>
+        );
+      })()}
+
       {/* Main Content Tabs */}
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
         <TabsList className="bg-slate-100 p-1 rounded-xl">
@@ -1151,6 +1539,12 @@ export default function HRExpensesPage() {
             <FileText className="h-4 w-4" />
             All Expenses Ledger
           </TabsTrigger>
+          {advancePaymentEnabled && (
+            <TabsTrigger value="budget" className="gap-2">
+              <Wallet className="h-4 w-4" />
+              Budget
+            </TabsTrigger>
+          )}
           <TabsTrigger value="settings" className="gap-2">
             <SlidersHorizontal className="h-4 w-4" />
             Settings
@@ -1241,7 +1635,7 @@ export default function HRExpensesPage() {
                             ) : exp.expense_type === "travel_km" ? (
                               <Badge variant="outline" className="gap-1 border-amber-300 text-amber-800 bg-amber-50 font-semibold text-xs">
                                 {exp.vehicle_type === 'car' ? <Car className="h-3 w-3" /> : exp.vehicle_type === 'auto' ? <Bus className="h-3 w-3" /> : <Bike className="h-3 w-3" />}
-                                {entryCount > 1 ? "Local Monthly" : `Local (${exp.vehicle_type === 'car' ? 'Car' : exp.vehicle_type === 'auto' ? 'Cab/Auto' : 'Bike'})`}
+                                {entryCount > 1 ? "Local Monthly" : `Local (${exp.vehicle_type === 'car' ? 'Car' : exp.vehicle_type === 'auto' ? 'Public Transport' : 'Bike'})`}
                               </Badge>
                             ) : (
                               <Badge variant="outline" className="border-slate-300">
@@ -1778,7 +2172,9 @@ export default function HRExpensesPage() {
                                       Select Disburse Action
                                     </SelectItem>
                                   )}
-                                  {disbursementStatuses.map((st) => (
+                                  {disbursementStatuses
+                                    .filter((st) => st !== ADVANCE_DISBURSE_CATEGORY || (advancePaymentEnabled && Boolean(advanceAllotments[exp.employee_id])))
+                                    .map((st) => (
                                     <SelectItem key={st} value={st} className="text-xs font-medium">
                                       {st}
                                     </SelectItem>
@@ -1808,12 +2204,12 @@ export default function HRExpensesPage() {
                 Vehicle & Travel Per-KM Rates
               </CardTitle>
               <CardDescription>
-                Configure reimbursement rates per kilometer for employee travel using personal vehicles (Bike, Car, Auto).
-                When an employee logs travel distance (KM), the payable amount calculates automatically using these rates.
+                Configure reimbursement rates per kilometer for employee travel using personal vehicles (Bike, Car).
+                When an employee logs travel distance (KM), the payable amount calculates automatically using these rates. Cab / Auto / Public Transport claims use direct fare entered by the employee.
               </CardDescription>
             </CardHeader>
             <CardContent className="p-6 space-y-6">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-6">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
                 {/* Two-Wheeler / Bike */}
                 <div className="p-4 border rounded-xl bg-slate-50/50 space-y-3">
                   <div className="flex items-center gap-2 text-indigo-700 font-semibold text-sm">
@@ -1856,28 +2252,6 @@ export default function HRExpensesPage() {
                     </div>
                   </div>
                   <p className="text-[11px] text-slate-400">Standard rate: ₹7.00 - ₹10.00 / KM</p>
-                </div>
-
-                {/* Auto / Three-Wheeler */}
-                <div className="p-4 border rounded-xl bg-slate-50/50 space-y-3">
-                  <div className="flex items-center gap-2 text-amber-700 font-semibold text-sm">
-                    <Bus className="h-5 w-5" /> Auto / Public Cab
-                  </div>
-                  <div>
-                    <Label className="text-xs text-slate-500">Rate per Kilometer (₹ / KM)</Label>
-                    <div className="relative mt-1">
-                      <span className="absolute left-3 top-2.5 text-slate-500 text-sm">₹</span>
-                      <Input
-                        type="number"
-                        step="0.50"
-                        min="0"
-                        value={vehicleRates.auto}
-                        onChange={(e) => setVehicleRates({ ...vehicleRates, auto: parseFloat(e.target.value) || 0 })}
-                        className="pl-7 bg-white font-bold"
-                      />
-                    </div>
-                  </div>
-                  <p className="text-[11px] text-slate-400">Standard rate: ₹4.50 - ₹6.00 / KM</p>
                 </div>
               </div>
 
@@ -1991,7 +2365,309 @@ export default function HRExpensesPage() {
               </div>
             </CardContent>
           </Card>
+
+          {/* SECTION 3: Employee Advance Payment Toggle */}
+          <Card className="max-w-3xl border-slate-200 shadow-sm">
+            <CardHeader className="p-5">
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <CardTitle className="text-lg font-semibold text-slate-900 flex items-center gap-2">
+                    <Wallet className="h-5 w-5 text-indigo-600" />
+                    Employee Advance Payment &amp; Budget
+                  </CardTitle>
+                  <CardDescription>
+                    Enable Advance Payment to unlock the Budget tab, auto-create the &quot;Advance Payment&quot; disbursement category for allotted employees, and auto-deduct approved claims from their advance balance.
+                  </CardDescription>
+                </div>
+                <div className="flex items-center gap-2.5 shrink-0">
+                  <Label className="text-xs font-bold text-slate-700">
+                    {advancePaymentEnabled ? "Enabled" : "Disabled"}
+                  </Label>
+                  <Switch
+                    checked={advancePaymentEnabled}
+                    disabled={savingAdvance}
+                    onCheckedChange={handleToggleAdvancePayment}
+                  />
+                </div>
+              </div>
+              {advancePaymentEnabled && (
+                <div className="pt-3 flex items-center justify-between border-t mt-3">
+                  <span className="text-xs text-indigo-700 font-medium">
+                    Allot employee budgets, thresholds, view employee claims, and export CSV in the Budget tab.
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setActiveTab("budget")}
+                    className="h-8 text-xs border-indigo-300 text-indigo-700 bg-indigo-50 hover:bg-indigo-100 font-semibold gap-1.5"
+                  >
+                    <Wallet className="h-3.5 w-3.5" /> Open Budget Tab
+                  </Button>
+                </div>
+              )}
+            </CardHeader>
+          </Card>
         </TabsContent>
+
+        {/* TAB 4: BUDGET & ADVANCE PAYMENT (Visible only when Advance Payment is Enabled in Settings) */}
+        {advancePaymentEnabled && (
+          <TabsContent value="budget" className="space-y-4">
+            {/* Summary Strip */}
+            {(() => {
+              const allList = Object.values(advanceAllotments);
+              const totalAllotted = allList.reduce((s, a) => s + Number(a.allotted_amount || 0), 0);
+              const totalRemaining = allList.reduce((s, a) => s + Number(a.remaining_balance || 0), 0);
+              const totalUsed = Math.max(0, totalAllotted - totalRemaining);
+              const lowCount = allList.filter((a) => a.threshold_amount > 0 && a.remaining_balance <= a.threshold_amount).length;
+              return (
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                  <Card className="bg-white border-slate-200 shadow-sm">
+                    <CardContent className="p-4">
+                      <p className="text-[11px] font-semibold text-indigo-600 uppercase">Total Budget Allotted</p>
+                      <h3 className="text-xl font-bold text-slate-900 mt-1">₹{totalAllotted.toLocaleString("en-IN")}</h3>
+                      <p className="text-[11px] text-slate-500 mt-0.5">{allList.length} employee{allList.length === 1 ? "" : "s"}</p>
+                    </CardContent>
+                  </Card>
+                  <Card className="bg-white border-slate-200 shadow-sm">
+                    <CardContent className="p-4">
+                      <p className="text-[11px] font-semibold text-amber-600 uppercase">Used / Deducted</p>
+                      <h3 className="text-xl font-bold text-amber-700 mt-1">₹{totalUsed.toLocaleString("en-IN")}</h3>
+                      <p className="text-[11px] text-slate-500 mt-0.5">Auto-deducted on approval</p>
+                    </CardContent>
+                  </Card>
+                  <Card className="bg-white border-slate-200 shadow-sm">
+                    <CardContent className="p-4">
+                      <p className="text-[11px] font-semibold text-emerald-600 uppercase">Total Remaining</p>
+                      <h3 className="text-xl font-bold text-emerald-700 mt-1">₹{totalRemaining.toLocaleString("en-IN")}</h3>
+                      <p className="text-[11px] text-slate-500 mt-0.5">Available across team</p>
+                    </CardContent>
+                  </Card>
+                  <Card className="bg-white border-slate-200 shadow-sm">
+                    <CardContent className="p-4">
+                      <p className="text-[11px] font-semibold text-rose-600 uppercase">Low Balance Alerts</p>
+                      <h3 className="text-xl font-bold text-rose-600 mt-1">{lowCount}</h3>
+                      <p className="text-[11px] text-slate-500 mt-0.5">At or below threshold</p>
+                    </CardContent>
+                  </Card>
+                </div>
+              );
+            })()}
+
+            <Card className="border-slate-200 shadow-sm">
+              <CardHeader className="p-5 border-b flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <CardTitle className="text-lg font-semibold text-slate-900 flex items-center gap-2">
+                    <Wallet className="h-5 w-5 text-indigo-600" />
+                    Advance Payment &amp; Employee Budgets
+                  </CardTitle>
+                  <CardDescription>
+                    Allot budgets &amp; alert thresholds, click any employee to view all their submitted claims, or export budgets to CSV.
+                  </CardDescription>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={handleExportAllBudgetsCSV}
+                  disabled={Object.keys(advanceAllotments).length === 0}
+                  className="gap-2 shadow-sm shrink-0"
+                >
+                  <Download className="h-4 w-4" /> Export Budgets CSV
+                </Button>
+              </CardHeader>
+
+              <CardContent className="p-6 space-y-6">
+                {/* Allot / Update Form */}
+                <div className="p-4 rounded-xl border border-indigo-200 bg-indigo-50/40 space-y-4">
+                  <Label className="text-xs font-bold text-indigo-950 uppercase tracking-wider block">
+                    Allot or Update Employee Advance Budget
+                  </Label>
+                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+                    <div className="sm:col-span-2">
+                      <Label className="text-xs font-semibold text-slate-700">Select Employee *</Label>
+                      <Select value={advEmployeeId} onValueChange={(val) => {
+                        setAdvEmployeeId(val);
+                        const existing = advanceAllotments[val];
+                        if (existing) {
+                          setAdvAmount(String(existing.allotted_amount));
+                          setAdvThreshold(String(existing.threshold_amount));
+                        } else {
+                          setAdvAmount("");
+                          setAdvThreshold("");
+                        }
+                      }}>
+                        <SelectTrigger className="mt-1 bg-white h-9 text-xs">
+                          <SelectValue placeholder="Choose employee..." />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {employees.map((emp) => (
+                            <SelectItem key={emp.id} value={emp.id} className="text-xs">
+                              {emp.name} {emp.designation ? `(${emp.designation})` : ""}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div>
+                      <Label className="text-xs font-semibold text-slate-700">Advance Amount (₹) *</Label>
+                      <Input
+                        type="number"
+                        min="1"
+                        placeholder="e.g. 25000"
+                        value={advAmount}
+                        onChange={(e) => setAdvAmount(e.target.value)}
+                        className="mt-1 bg-white h-9 text-xs font-bold"
+                      />
+                    </div>
+                    <div>
+                      <Label className="text-xs font-semibold text-slate-700">Alert Threshold (₹)</Label>
+                      <Input
+                        type="number"
+                        min="0"
+                        placeholder="e.g. 5000"
+                        value={advThreshold}
+                        onChange={(e) => setAdvThreshold(e.target.value)}
+                        className="mt-1 bg-white h-9 text-xs font-bold"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex justify-end">
+                    <Button
+                      type="button"
+                      onClick={handleSaveEmployeeAdvance}
+                      disabled={savingAdvance}
+                      className="bg-indigo-600 hover:bg-indigo-700 text-white gap-1.5 h-9 text-xs font-semibold"
+                    >
+                      <Save className="h-3.5 w-3.5" />
+                      {advEmployeeId && advanceAllotments[advEmployeeId] ? "Update Advance Budget" : "Allot Advance Budget"}
+                    </Button>
+                  </div>
+                </div>
+
+                {/* Employee-wise Budget Table */}
+                <div className="space-y-2">
+                  <Label className="text-xs font-bold text-slate-700 uppercase tracking-wider block">
+                    Employee-wise Budget Summary ({Object.keys(advanceAllotments).length}) — Click any employee to view claims
+                  </Label>
+                  {Object.keys(advanceAllotments).length === 0 ? (
+                    <div className="p-6 text-center border rounded-xl bg-slate-50 text-xs text-slate-500">
+                      No employees have been allotted an advance budget yet. Select an employee above to get started.
+                    </div>
+                  ) : (
+                    <div className="border rounded-xl overflow-hidden">
+                      <Table>
+                        <TableHeader className="bg-slate-50">
+                          <TableRow>
+                            <TableHead className="text-xs">Employee</TableHead>
+                            <TableHead className="text-xs text-right">Allotted Budget</TableHead>
+                            <TableHead className="text-xs text-right">Used / Deducted</TableHead>
+                            <TableHead className="text-xs text-right">Remaining</TableHead>
+                            <TableHead className="text-xs text-right">Threshold</TableHead>
+                            <TableHead className="text-xs text-center">Claims</TableHead>
+                            <TableHead className="text-xs text-center">Status</TableHead>
+                            <TableHead className="text-xs text-right">Actions</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {Object.values(advanceAllotments).map((allot) => {
+                            const isLow = allot.threshold_amount > 0 && allot.remaining_balance <= allot.threshold_amount;
+                            const usedAmt = Math.max(0, Math.round((Number(allot.allotted_amount || 0) - Number(allot.remaining_balance || 0)) * 100) / 100);
+                            const empClaimsCount = expenses.filter((e) => e.employee_id === allot.employee_id).length;
+                            return (
+                              <TableRow
+                                key={allot.employee_id}
+                                onClick={() => setSelectedBudgetEmp(allot)}
+                                className="hover:bg-indigo-50/40 cursor-pointer transition-colors"
+                              >
+                                <TableCell className="text-xs font-semibold text-indigo-700 underline-offset-2 hover:underline">
+                                  {allot.employee_name}
+                                </TableCell>
+                                <TableCell className="text-xs text-right font-medium">
+                                  ₹{Number(allot.allotted_amount || 0).toLocaleString("en-IN")}
+                                </TableCell>
+                                <TableCell className="text-xs text-right text-amber-700 font-medium">
+                                  ₹{usedAmt.toLocaleString("en-IN")}
+                                </TableCell>
+                                <TableCell className={`text-xs text-right font-bold ${isLow ? "text-rose-600" : "text-emerald-700"}`}>
+                                  ₹{Number(allot.remaining_balance || 0).toLocaleString("en-IN")}
+                                </TableCell>
+                                <TableCell className="text-xs text-right text-slate-600">
+                                  ₹{Number(allot.threshold_amount || 0).toLocaleString("en-IN")}
+                                </TableCell>
+                                <TableCell className="text-center">
+                                  <Badge variant="outline" className="text-[10px] font-bold">
+                                    {empClaimsCount}
+                                  </Badge>
+                                </TableCell>
+                                <TableCell className="text-center">
+                                  {isLow ? (
+                                    <Badge className="bg-rose-100 text-rose-700 border-rose-200 text-[10px]">
+                                      Low Balance
+                                    </Badge>
+                                  ) : (
+                                    <Badge className="bg-emerald-100 text-emerald-700 border-emerald-200 text-[10px]">
+                                      Healthy
+                                    </Badge>
+                                  )}
+                                </TableCell>
+                                <TableCell className="text-right" onClick={(e) => e.stopPropagation()}>
+                                  <div className="flex items-center justify-end gap-1">
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="ghost"
+                                      onClick={() => setSelectedBudgetEmp(allot)}
+                                      className="h-7 px-2 text-xs text-slate-700 hover:bg-slate-100"
+                                      title="View claims"
+                                    >
+                                      <Eye className="h-3.5 w-3.5" />
+                                    </Button>
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="ghost"
+                                      onClick={() => {
+                                        setAdvEmployeeId(allot.employee_id);
+                                        setAdvAmount(String(allot.allotted_amount));
+                                        setAdvThreshold(String(allot.threshold_amount));
+                                      }}
+                                      className="h-7 px-2 text-xs text-indigo-600 hover:bg-indigo-50"
+                                    >
+                                      Edit
+                                    </Button>
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="ghost"
+                                      onClick={() => handleExportEmployeeBudgetCSV(allot)}
+                                      className="h-7 px-2 text-xs text-emerald-700 hover:bg-emerald-50"
+                                      title="Export CSV"
+                                    >
+                                      <Download className="h-3.5 w-3.5" />
+                                    </Button>
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="ghost"
+                                      onClick={() => handleRemoveEmployeeAdvance(allot.employee_id)}
+                                      className="h-7 px-2 text-xs text-rose-600 hover:bg-rose-50"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </Button>
+                                  </div>
+                                </TableCell>
+                              </TableRow>
+                            );
+                          })}
+                        </TableBody>
+                      </Table>
+                    </div>
+                  )}
+                </div>
+              </CardContent>
+            </Card>
+          </TabsContent>
+        )}
       </Tabs>
 
       {/* MODAL 1: VIEW RECEIPT */}
@@ -2226,7 +2902,7 @@ export default function HRExpensesPage() {
                       entry.vehicle_type === "car"
                         ? "Car"
                         : entry.vehicle_type === "auto"
-                        ? "Cab / Auto"
+                        ? "Public Transport"
                         : "Bike (2-Wheeler)";
                     return (
                       <div key={entry.id || idx} className="p-3 border rounded-xl bg-white space-y-2 text-xs">
@@ -2235,9 +2911,15 @@ export default function HRExpensesPage() {
                             <Badge className="bg-amber-50 text-amber-800 border-amber-200 font-bold text-[10px]">
                               #{idx + 1} • {entry.expense_date ? format(parseISO(entry.expense_date), "dd MMM yyyy") : "—"}
                             </Badge>
-                            {selectedOutstationItem.expense_type === "travel_km" && (
+                            {selectedOutstationItem.expense_type === "travel_km" ? (
                               <span className="font-semibold text-slate-800">
-                                {vLabel} • {entry.distance_km || 0} KM @ ₹{entry.rate_per_km || 0}/KM
+                                {entry.vehicle_type === "auto"
+                                  ? `${vLabel}${entry.transport_mode ? ` (${entry.transport_mode})` : ""}${entry.distance_km ? ` • ${entry.distance_km} KM` : " • Direct Fare"}`
+                                  : `${vLabel} • ${entry.distance_km || 0} KM @ ₹${entry.rate_per_km || 0}/KM`}
+                              </span>
+                            ) : (
+                              <span className="font-semibold text-slate-800">
+                                {entry.title || entry.category_name || selectedOutstationItem.category_name}
                               </span>
                             )}
                           </div>
@@ -2593,6 +3275,128 @@ export default function HRExpensesPage() {
                 ) : null}
               </div>
             </div>
+            );
+          })()}
+        </DialogContent>
+      </Dialog>
+
+      {/* MODAL 5: EMPLOYEE BUDGET & CLAIMS DRILL-DOWN */}
+      <Dialog open={!!selectedBudgetEmp} onOpenChange={(open) => !open && setSelectedBudgetEmp(null)}>
+        <DialogContent className="max-w-3xl max-h-[88vh] overflow-y-auto">
+          <DialogHeader>
+            <div className="flex items-center justify-between gap-2 pr-6">
+              <div>
+                <DialogTitle className="flex items-center gap-2 text-base">
+                  <Wallet className="h-5 w-5 text-indigo-600" />
+                  {selectedBudgetEmp?.employee_name} — Advance Budget &amp; Claims
+                </DialogTitle>
+                <DialogDescription>
+                  Complete breakdown of allotted budget, threshold, remaining balance, and all submitted expense claims.
+                </DialogDescription>
+              </div>
+              {selectedBudgetEmp && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => handleExportEmployeeBudgetCSV(selectedBudgetEmp)}
+                  className="gap-1.5 text-xs shrink-0 border-emerald-300 text-emerald-700 bg-emerald-50 hover:bg-emerald-100 font-semibold"
+                >
+                  <Download className="h-3.5 w-3.5" /> Export CSV
+                </Button>
+              )}
+            </div>
+          </DialogHeader>
+
+          {selectedBudgetEmp && (() => {
+            const usedAmt = Math.max(0, Math.round((Number(selectedBudgetEmp.allotted_amount || 0) - Number(selectedBudgetEmp.remaining_balance || 0)) * 100) / 100);
+            const isLow = selectedBudgetEmp.threshold_amount > 0 && selectedBudgetEmp.remaining_balance <= selectedBudgetEmp.threshold_amount;
+            const empClaims = expenses.filter((e) => e.employee_id === selectedBudgetEmp.employee_id);
+            return (
+              <div className="space-y-4">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div className="p-3 rounded-xl border bg-slate-50">
+                    <span className="text-[11px] text-slate-500 block">Allotted Budget</span>
+                    <span className="text-base font-bold text-slate-900">
+                      ₹{Number(selectedBudgetEmp.allotted_amount || 0).toLocaleString("en-IN")}
+                    </span>
+                  </div>
+                  <div className="p-3 rounded-xl border bg-amber-50/60 border-amber-200">
+                    <span className="text-[11px] text-amber-700 block">Used / Deducted</span>
+                    <span className="text-base font-bold text-amber-800">
+                      ₹{usedAmt.toLocaleString("en-IN")}
+                    </span>
+                  </div>
+                  <div className={`p-3 rounded-xl border ${isLow ? "bg-rose-50 border-rose-200" : "bg-emerald-50 border-emerald-200"}`}>
+                    <span className={`text-[11px] block ${isLow ? "text-rose-700" : "text-emerald-700"}`}>Remaining Balance</span>
+                    <span className={`text-base font-bold ${isLow ? "text-rose-700" : "text-emerald-800"}`}>
+                      ₹{Number(selectedBudgetEmp.remaining_balance || 0).toLocaleString("en-IN")}
+                    </span>
+                  </div>
+                  <div className="p-3 rounded-xl border bg-slate-50">
+                    <span className="text-[11px] text-slate-500 block">Alert Threshold</span>
+                    <span className="text-base font-bold text-slate-800">
+                      ₹{Number(selectedBudgetEmp.threshold_amount || 0).toLocaleString("en-IN")}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <Label className="text-xs font-bold text-slate-700 uppercase tracking-wider block">
+                    Submitted Expense Claims ({empClaims.length})
+                  </Label>
+                  {empClaims.length === 0 ? (
+                    <div className="p-6 text-center border rounded-xl bg-slate-50 text-xs text-slate-500">
+                      No expense claims have been submitted by {selectedBudgetEmp.employee_name} yet.
+                    </div>
+                  ) : (
+                    <div className="border rounded-xl overflow-hidden">
+                      <Table>
+                        <TableHeader className="bg-slate-50">
+                          <TableRow>
+                            <TableHead className="text-xs">Date / Claim #</TableHead>
+                            <TableHead className="text-xs">Category</TableHead>
+                            <TableHead className="text-xs">Description</TableHead>
+                            <TableHead className="text-xs text-right">Claimed</TableHead>
+                            <TableHead className="text-xs text-right">Approved</TableHead>
+                            <TableHead className="text-xs text-center">Status</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {empClaims.map((c) => (
+                            <TableRow
+                              key={c.id}
+                              onClick={() => {
+                                setSelectedBudgetEmp(null);
+                                setSelectedOutstationItem(c);
+                              }}
+                              className="hover:bg-slate-50 cursor-pointer"
+                            >
+                              <TableCell className="text-xs whitespace-nowrap">
+                                <div className="font-medium">{format(parseISO(c.expense_date), "dd MMM yyyy")}</div>
+                                {c.claim_number && (
+                                  <span className="text-[10px] font-mono text-slate-500">#{c.claim_number}</span>
+                                )}
+                              </TableCell>
+                              <TableCell className="text-xs font-medium">{c.category_name}</TableCell>
+                              <TableCell className="text-xs text-slate-600 max-w-[200px] truncate">{c.description || "—"}</TableCell>
+                              <TableCell className="text-xs text-right font-semibold">
+                                ₹{Number(c.amount || 0).toLocaleString("en-IN")}
+                              </TableCell>
+                              <TableCell className="text-xs text-right font-bold text-emerald-700">
+                                {c.approved_amount !== undefined && c.approved_amount !== null
+                                  ? `₹${Number(c.approved_amount).toLocaleString("en-IN")}`
+                                  : "—"}
+                              </TableCell>
+                              <TableCell className="text-center">{getStatusBadge(c.status)}</TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                    </div>
+                  )}
+                </div>
+              </div>
             );
           })()}
         </DialogContent>

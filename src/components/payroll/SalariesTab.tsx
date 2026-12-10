@@ -1,4 +1,6 @@
 import React, { useRef, useState, useEffect, useMemo } from "react";
+import { useNavigate } from "react-router-dom";
+import * as XLSX from "xlsx";
 import { supabase } from "@/integrations/supabase/client";
 import { useAppStore } from "@/store/app-store";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -21,6 +23,7 @@ import {
   addDays,
   subDays,
   differenceInCalendarDays,
+  eachDayOfInterval,
 } from "date-fns";
 import {
   Calculator,
@@ -48,6 +51,7 @@ import {
   Edit3,
   PenLine,
   Trash2,
+  FileSpreadsheet,
 } from "lucide-react";
 import { PayrollSignatureDialog } from "./PayrollSignatureDialog";
 import {
@@ -59,7 +63,10 @@ import {
   WagerCalculatedSalary,
   WagerDayRecord,
   calculateWagerSalaryForPeriod,
+  PayrollRulesConfig,
+  DEFAULT_PAYROLL_RULES_CONFIG,
 } from "@/lib/salary-calculator";
+import { PayrollSettingsTab } from "./PayrollSettingsTab";
 import { SalaryStructureDialog } from "./SalaryStructureDialog";
 import { PayslipModal } from "./PayslipModal";
 import { WagerSlipModal } from "./WagerSlipModal";
@@ -67,6 +74,7 @@ import { postPayrollJournal, postWagerPaymentJournal, PayrollJournalData } from 
 import { safeFormatTime, toHHmm, safeFormatDate } from "@/lib/utils";
 
 export function SalariesTab() {
+  const navigate = useNavigate();
   const org = useAppStore((s) => s.organization);
   const setOrganization = useAppStore((s) => s.setOrganization);
 
@@ -101,6 +109,41 @@ export function SalariesTab() {
   const [shifts, setShifts] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [savingRun, setSavingRun] = useState(false);
+  const [savingRules, setSavingRules] = useState(false);
+
+  const payrollRulesConfig: PayrollRulesConfig = useMemo(() => {
+    const raw = (org as any)?.invoice_preferences?.payroll_rules_config;
+    if (raw && typeof raw === "object") {
+      return {
+        default_rule: { ...DEFAULT_PAYROLL_RULES_CONFIG.default_rule, ...(raw.default_rule || {}) },
+        custom_rules: Array.isArray(raw.custom_rules) ? raw.custom_rules : [],
+        employee_rule_map: raw.employee_rule_map && typeof raw.employee_rule_map === "object" ? raw.employee_rule_map : {},
+      };
+    }
+    return DEFAULT_PAYROLL_RULES_CONFIG;
+  }, [org]);
+
+  const handleSavePayrollRules = async (nextConfig: PayrollRulesConfig) => {
+    if (!org?.id) return;
+    setSavingRules(true);
+    try {
+      const updatedPrefs = {
+        ...((org as any).invoice_preferences || {}),
+        payroll_rules_config: nextConfig,
+      };
+      const { error } = await (supabase as any)
+        .from("organizations")
+        .update({ invoice_preferences: updatedPrefs })
+        .eq("id", org.id);
+      if (error) throw error;
+      setOrganization({ ...(org as any), invoice_preferences: updatedPrefs });
+      toast({ title: "Payroll Rules Saved", description: "Deduction & Sandwich Leave rules applied." });
+    } catch (err: any) {
+      toast({ title: "Failed to save payroll rules", description: err.message, variant: "destructive" });
+    } finally {
+      setSavingRules(false);
+    }
+  };
 
   // Sub-tab view: 'calc' | 'wagers' | 'master' | 'history'
   const [subTab, setSubTab] = useState<string>("calc");
@@ -248,6 +291,14 @@ export function SalariesTab() {
   const [selectedWagerSlip, setSelectedWagerSlip] = useState<WagerCalculatedSalary | null>(null);
   const [wagerSlipModalOpen, setWagerSlipModalOpen] = useState(false);
 
+  // Monthly Staff Salary Excel Export Modal
+  const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [exportPeriodMode, setExportPeriodMode] = useState<"month" | "custom">("month");
+  const [exportMonth, setExportMonth] = useState<string>(() => format(new Date(), "yyyy-MM"));
+  const [exportStartDate, setExportStartDate] = useState<string>(() => format(startOfMonth(new Date()), "yyyy-MM-dd"));
+  const [exportEndDate, setExportEndDate] = useState<string>(() => format(endOfMonth(new Date()), "yyyy-MM-dd"));
+  const [exportingExcel, setExportingExcel] = useState(false);
+
   // Load all foundational data
   const loadData = async () => {
     if (!org?.id) return;
@@ -282,7 +333,19 @@ export function SalariesTab() {
         }
       });
 
-      setEmployees((empRes.data || []).filter((e: any) => e.is_active !== false));
+      const attEmpIds = new Set(combinedAttendance.map((a: any) => a.employee_id).filter(Boolean));
+      const orgCreatedDate = (org as any)?.created_at ? String((org as any).created_at).slice(0, 10) : "";
+      const todayStr = format(new Date(), "yyyy-MM-dd");
+      setEmployees((empRes.data || []).filter((e: any) => {
+        if (attEmpIds.has(e.id)) return true;
+        const empStart = (e.joining_date || e.created_at || orgCreatedDate || "").slice(0, 10);
+        if (empStart && empStart > endDate) return false;
+        if (e.is_active === false) {
+          const empEnd = (e.salary_structure?.left_date || e.updated_at || todayStr).slice(0, 10);
+          if (empEnd && empEnd < startDate) return false;
+        }
+        return true;
+      }));
       setAttendanceLogs(combinedAttendance);
       setLeaves(leavesRes.data || []);
       setHolidays(holRes.data || []);
@@ -356,12 +419,13 @@ export function SalariesTab() {
       attendanceLogs,
       leaves,
       holidays,
-      weeklyOffs: [0], // Sundays as standard off
+      weeklyOffs: (org as any)?.weekly_offs || [0],
       employeeShifts,
       shifts,
+      payrollRules: payrollRulesConfig,
       overrides,
     });
-  }, [monthlyEmployees, startDate, endDate, attendanceLogs, leaves, holidays, employeeShifts, shifts, overrides]);
+  }, [monthlyEmployees, startDate, endDate, attendanceLogs, leaves, holidays, employeeShifts, shifts, overrides, org, payrollRulesConfig]);
 
   // Perform Calculations for Daily & Hourly Wagers
   const wagerEmployees = useMemo(() => {
@@ -375,11 +439,13 @@ export function SalariesTab() {
       startDate,
       endDate,
       attendanceLogs,
+      holidays,
+      weeklyOffs: (org as any)?.weekly_offs || [0],
       shifts,
       employeeShifts,
       overrides: wagerOverrides,
     });
-  }, [wagerEmployees, startDate, endDate, attendanceLogs, shifts, employeeShifts, wagerOverrides]);
+  }, [wagerEmployees, startDate, endDate, attendanceLogs, holidays, shifts, employeeShifts, wagerOverrides, org]);
 
   // Filtered Monthly
   const filteredSalaries = useMemo(() => {
@@ -448,6 +514,323 @@ export function SalariesTab() {
       return 0;
     }
   }, [startDate, endDate]);
+
+  const formatLeaveTypeLabel = (raw?: string | null) => {
+    const val = String(raw || "Leave").trim();
+    const map: Record<string, string> = {
+      casual: "Casual Leave",
+      cl: "Casual Leave",
+      sick: "Sick Leave",
+      sl: "Sick Leave",
+      el_pl: "Earned / Privilege Leave",
+      el: "Earned Leave",
+      pl: "Privilege Leave",
+      paid_leave: "Paid Leave",
+      approved_leave: "Approved Leave",
+      comp_off: "Comp Off",
+      maternity: "Maternity Leave",
+      paternity: "Paternity Leave",
+      lwp: "Leave Without Pay (LWP)",
+      unpaid: "Unpaid Leave",
+      half_day: "Half Day",
+      wfh: "Work From Home",
+    };
+    const key = val.toLowerCase();
+    if (map[key]) return map[key];
+    return val
+      .replace(/_/g, " ")
+      .replace(/\b\w/g, (c) => c.toUpperCase());
+  };
+
+  const openExportModal = () => {
+    try {
+      const parsedStart = parseISO(startDate);
+      const isFullMonth =
+        startDate === format(startOfMonth(parsedStart), "yyyy-MM-dd") &&
+        endDate === format(endOfMonth(parsedStart), "yyyy-MM-dd");
+      setExportMonth(startDate.slice(0, 7));
+      setExportStartDate(startDate);
+      setExportEndDate(endDate);
+      setExportPeriodMode(isFullMonth ? "month" : "custom");
+    } catch {
+      setExportMonth(format(new Date(), "yyyy-MM"));
+      setExportStartDate(startDate);
+      setExportEndDate(endDate);
+      setExportPeriodMode("month");
+    }
+    setExportModalOpen(true);
+  };
+
+  const handleExportSalaryExcel = async () => {
+    if (!org?.id) return;
+    let expStart = exportStartDate;
+    let expEnd = exportEndDate;
+    let periodLabel = "";
+
+    if (exportPeriodMode === "month") {
+      if (!exportMonth) {
+        toast({ title: "Select a month to export", variant: "destructive" });
+        return;
+      }
+      const monthDate = parseISO(`${exportMonth}-01`);
+      expStart = format(startOfMonth(monthDate), "yyyy-MM-dd");
+      expEnd = format(endOfMonth(monthDate), "yyyy-MM-dd");
+      periodLabel = format(monthDate, "MMMM yyyy");
+    } else {
+      if (!expStart || !expEnd || expStart > expEnd) {
+        toast({ title: "Invalid date range", description: "Start date must be before or equal to end date.", variant: "destructive" });
+        return;
+      }
+      periodLabel = `${format(parseISO(expStart), "dd MMM yyyy")} to ${format(parseISO(expEnd), "dd MMM yyyy")}`;
+    }
+
+    setExportingExcel(true);
+    try {
+      const isSameAsCurrentView = expStart === startDate && expEnd === endDate;
+      let expLogs = attendanceLogs;
+      let rowsToExport: EmployeeCalculatedSalary[] = [];
+
+      if (isSameAsCurrentView) {
+        rowsToExport = searchQuery.trim() ? filteredSalaries : calculatedSalaries;
+      } else {
+        const [attRes, attOverviewRes] = await Promise.all([
+          (supabase as any).from("attendances").select("*").eq("org_id", org.id).gte("date", expStart).lte("date", expEnd),
+          (supabase as any).from("attendance").select("*").eq("org_id", org.id).gte("attendance_date", expStart).lte("attendance_date", expEnd),
+        ]);
+        expLogs = [...(attRes.data || []), ...(attOverviewRes.data || [])];
+        rowsToExport = calculateEmployeeSalaryForPeriod({
+          employees: monthlyEmployees,
+          startDate: expStart,
+          endDate: expEnd,
+          attendanceLogs: expLogs,
+          leaves,
+          holidays,
+          weeklyOffs: (org as any)?.weekly_offs || [0],
+          employeeShifts,
+          shifts,
+          payrollRules: payrollRulesConfig,
+          overrides: {},
+        });
+      }
+
+      if (!rowsToExport.length) {
+        toast({ title: "No monthly staff records found", description: "There are no monthly salaried employees to export for this period.", variant: "destructive" });
+        return;
+      }
+
+      const expStartObj = parseISO(expStart);
+      const expEndObj = parseISO(expEnd);
+      const PAID_LEAVE_ATT_STATUSES = ["paid_leave", "approved_leave", "casual", "sick", "el_pl", "comp_off", "maternity", "paternity"];
+
+      // Build approved leave breakdown per employee + detailed leave rows
+      const leaveDetailRows: any[] = [];
+      const empIdSet = new Set(rowsToExport.map((r) => r.employee_id));
+      const empById: Record<string, EmployeeCalculatedSalary> = {};
+      rowsToExport.forEach((r) => {
+        empById[r.employee_id] = r;
+      });
+
+      const empApprovedLeaveDates: Record<string, Set<string>> = {};
+      const empLeaveTypeCounts: Record<string, Record<string, number>> = {};
+
+      (leaves || []).forEach((l: any) => {
+        if (!empIdSet.has(l.employee_id) || !l.start_date || !l.end_date) return;
+        try {
+          const ls = parseISO(l.start_date);
+          const le = parseISO(l.end_date);
+          if (le < expStartObj || ls > expEndObj) return;
+
+          const overlapStart = ls > expStartObj ? ls : expStartObj;
+          const overlapEnd = le < expEndObj ? le : expEndObj;
+          const overlapDays = eachDayOfInterval({ start: overlapStart, end: overlapEnd });
+          const typeLabel = formatLeaveTypeLabel(l.leave_type);
+          const empRow = empById[l.employee_id];
+
+          leaveDetailRows.push({
+            "Employee Code": empRow?.employee_code || "EMP",
+            "Employee Name": empRow?.employee_name || "",
+            "Leave Type": typeLabel,
+            "Start Date": l.start_date,
+            "End Date": l.end_date,
+            "Days in Period": overlapDays.length,
+            "Status": String(l.status || "pending").toUpperCase(),
+            "Reason": l.reason || "-",
+          });
+
+          if (l.status === "approved") {
+            if (!empApprovedLeaveDates[l.employee_id]) empApprovedLeaveDates[l.employee_id] = new Set();
+            if (!empLeaveTypeCounts[l.employee_id]) empLeaveTypeCounts[l.employee_id] = {};
+            overlapDays.forEach((d) => {
+              empApprovedLeaveDates[l.employee_id].add(format(d, "yyyy-MM-dd"));
+            });
+            empLeaveTypeCounts[l.employee_id][typeLabel] =
+              (empLeaveTypeCounts[l.employee_id][typeLabel] || 0) + overlapDays.length;
+          }
+        } catch {
+          // ignore malformed leave dates
+        }
+      });
+
+      // Also include leave statuses marked directly in attendance logs (if not already in approved leaves)
+      (expLogs || []).forEach((log: any) => {
+        const empId = log.employee_id;
+        const ds = log.date || log.attendance_date;
+        if (!empId || !ds || !empIdSet.has(empId)) return;
+        if (ds < expStart || ds > expEnd) return;
+        const st = String(log.status || "").toLowerCase();
+        if (PAID_LEAVE_ATT_STATUSES.includes(st) && !empApprovedLeaveDates[empId]?.has(ds)) {
+          const label = formatLeaveTypeLabel(st);
+          if (!empLeaveTypeCounts[empId]) empLeaveTypeCounts[empId] = {};
+          empLeaveTypeCounts[empId][label] = (empLeaveTypeCounts[empId][label] || 0) + 1;
+        }
+      });
+
+      const sheetRows = rowsToExport.map((s) => {
+        const absentDays = s.details?.attendance_breakdown?.absent_days ?? Math.max(0, s.lop_days - s.half_days * 0.5);
+        const typeCounts = empLeaveTypeCounts[s.employee_id] || {};
+        const leaveDetailsText = Object.keys(typeCounts).length
+          ? Object.entries(typeCounts)
+              .map(([k, v]) => `${k}: ${v}d`)
+              .join(", ")
+          : s.paid_leave_days > 0
+            ? `Paid Leave: ${s.paid_leave_days}d`
+            : "None";
+
+        const otherAllowances = +(
+          (s.earned_da || 0) +
+          (s.earned_conveyance || 0) +
+          (s.earned_medical || 0) +
+          (s.earned_special_allowance || 0) +
+          (s.earned_food_allowance || 0) +
+          (s.earned_other_allowances || 0) +
+          (s.bonus_incentive || 0)
+        ).toFixed(2);
+
+        return {
+          "Employee Code": s.employee_code || "EMP",
+          "Employee Name": s.employee_name,
+          "Designation": s.designation || "-",
+          "Period": `${format(expStartObj, "dd MMM yyyy")} - ${format(expEndObj, "dd MMM yyyy")}`,
+          "Total Days": s.total_days,
+          "Present Days": s.present_days,
+          "Half Days": s.half_days,
+          "Leave Days": s.paid_leave_days,
+          "Leave Details": leaveDetailsText,
+          "Holidays / Offs": s.holidays_and_offs,
+          "Absent Days": absentDays,
+          "Payable Days": s.payable_days,
+          "LOP Days": s.lop_days,
+          "Base Monthly CTC": s.base_monthly_gross,
+          "Per Day Rate": s.per_day_salary,
+          "Overtime Hours": s.overtime_hours,
+          "Overtime Pay": s.overtime_pay,
+          "Earned Basic": s.earned_basic,
+          "Earned HRA": s.earned_hra,
+          "Other Allowances & Bonus": otherAllowances,
+          "Earned Gross": s.total_earned_gross,
+          "PF (Employee)": s.pf_employee,
+          "ESIC (Employee)": s.esic_employee,
+          "PT": s.pt_deduction,
+          "TDS": s.tds_deduction,
+          "Other Deductions": +((s.other_deductions || 0) + (s.loan_deduction || 0)).toFixed(2),
+          "Total Deductions": s.total_deductions,
+          "Net Payable": s.net_pay,
+          "Payment Status": s.payment_status === "paid" ? "Paid" : "Unpaid",
+        };
+      });
+
+      // Append Summary Total Row
+      const sumField = (key: string) =>
+        +sheetRows.reduce((acc, r: any) => acc + (Number(r[key]) || 0), 0).toFixed(2);
+
+      sheetRows.push({
+        "Employee Code": "TOTAL",
+        "Employee Name": `${sheetRows.length} Employees`,
+        "Designation": "",
+        "Period": periodLabel,
+        "Total Days": "",
+        "Present Days": sumField("Present Days"),
+        "Half Days": sumField("Half Days"),
+        "Leave Days": sumField("Leave Days"),
+        "Leave Details": "",
+        "Holidays / Offs": sumField("Holidays / Offs"),
+        "Absent Days": sumField("Absent Days"),
+        "Payable Days": sumField("Payable Days"),
+        "LOP Days": sumField("LOP Days"),
+        "Base Monthly CTC": sumField("Base Monthly CTC"),
+        "Per Day Rate": "",
+        "Overtime Hours": sumField("Overtime Hours"),
+        "Overtime Pay": sumField("Overtime Pay"),
+        "Earned Basic": sumField("Earned Basic"),
+        "Earned HRA": sumField("Earned HRA"),
+        "Other Allowances & Bonus": sumField("Other Allowances & Bonus"),
+        "Earned Gross": sumField("Earned Gross"),
+        "PF (Employee)": sumField("PF (Employee)"),
+        "ESIC (Employee)": sumField("ESIC (Employee)"),
+        "PT": sumField("PT"),
+        "TDS": sumField("TDS"),
+        "Other Deductions": sumField("Other Deductions"),
+        "Total Deductions": sumField("Total Deductions"),
+        "Net Payable": sumField("Net Payable"),
+        "Payment Status": "",
+      } as any);
+
+      const wb = XLSX.utils.book_new();
+      const wsSalary = XLSX.utils.json_to_sheet(sheetRows);
+      const salaryHeaders = Object.keys(sheetRows[0]);
+      wsSalary["!cols"] = salaryHeaders.map((h) => {
+        const maxLen = Math.max(
+          h.length,
+          ...sheetRows.map((r: any) => String(r[h] ?? "").length)
+        );
+        return { wch: Math.min(Math.max(maxLen + 3, 12), 42) };
+      });
+      XLSX.utils.book_append_sheet(wb, wsSalary, "Salary & Attendance");
+
+      const finalLeaveRows = leaveDetailRows.length
+        ? leaveDetailRows
+        : [{
+            "Employee Code": "-",
+            "Employee Name": "No leave records found for this period",
+            "Leave Type": "-",
+            "Start Date": expStart,
+            "End Date": expEnd,
+            "Days in Period": 0,
+            "Status": "-",
+            "Reason": "-",
+          }];
+      const wsLeaves = XLSX.utils.json_to_sheet(finalLeaveRows);
+      const leaveHeaders = Object.keys(finalLeaveRows[0]);
+      wsLeaves["!cols"] = leaveHeaders.map((h) => {
+        const maxLen = Math.max(
+          h.length,
+          ...finalLeaveRows.map((r: any) => String(r[h] ?? "").length)
+        );
+        return { wch: Math.min(Math.max(maxLen + 3, 14), 45) };
+      });
+      XLSX.utils.book_append_sheet(wb, wsLeaves, "Leave Details");
+
+      const fileSuffix =
+        exportPeriodMode === "month"
+          ? format(parseISO(`${exportMonth}-01`), "MMM_yyyy")
+          : `${expStart}_to_${expEnd}`;
+      XLSX.writeFile(wb, `Staff_Salary_Attendance_${fileSuffix}.xlsx`);
+
+      toast({
+        title: "Excel Exported",
+        description: `Downloaded salary & attendance sheet for ${periodLabel} (${rowsToExport.length} staff).`,
+      });
+      setExportModalOpen(false);
+    } catch (err: any) {
+      toast({
+        title: "Export failed",
+        description: err?.message || "Could not generate Excel file.",
+        variant: "destructive",
+      });
+    } finally {
+      setExportingExcel(false);
+    }
+  };
 
   // Open Monthly Override Dialog
   const openOverrideDialog = (empId: string) => {
@@ -916,6 +1299,11 @@ export function SalariesTab() {
               <FileText className="w-4 h-4" />
               Payroll Runs ({payrollRuns.length})
             </TabsTrigger>
+
+            <TabsTrigger value="settings" className="flex items-center gap-1.5">
+              <Sliders className="w-4 h-4 text-purple-600" />
+              Settings
+            </TabsTrigger>
           </TabsList>
 
           {(subTab === "calc" || subTab === "wagers") && (
@@ -1002,13 +1390,22 @@ export function SalariesTab() {
 
           <Card>
             <CardHeader className="pb-3">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <CardTitle className="text-lg font-bold">Monthly Staff Salary Calculation</CardTitle>
                   <CardDescription>
                     Prorated based on {totalPeriodDays} days interval ({format(parseISO(startDate), "dd MMM yyyy")} to {format(parseISO(endDate), "dd MMM yyyy")})
                   </CardDescription>
                 </div>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={openExportModal}
+                  className="gap-1.5 border-emerald-200 bg-emerald-50/70 text-emerald-700 hover:bg-emerald-100 hover:text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300"
+                >
+                  <FileSpreadsheet className="w-4 h-4" />
+                  Export Excel
+                </Button>
               </div>
             </CardHeader>
             <CardContent className="p-0 overflow-auto">
@@ -1043,8 +1440,13 @@ export function SalariesTab() {
                           <TableCell className="font-medium">
                             <div className="flex items-center gap-2">
                               <div>
-                                <div className="font-bold text-foreground flex items-center gap-1.5">
+                                <div className="font-bold text-foreground flex items-center gap-1.5 flex-wrap">
                                   {s.employee_name}
+                                  {s.is_active === false && (
+                                    <Badge variant="outline" className="text-[10px] bg-slate-100 text-slate-600 border-slate-300" title={s.left_date ? `Left on ${String(s.left_date).slice(0, 10)}` : "Former employee"}>
+                                      Left
+                                    </Badge>
+                                  )}
                                   {hasOverrides && (
                                     <Badge variant="outline" className="text-[10px] bg-amber-50 text-amber-700 border-amber-200">
                                       Adjusted
@@ -1305,8 +1707,13 @@ export function SalariesTab() {
                           <TableRow key={w.employee_id} className="hover:bg-amber-50/30 dark:hover:bg-slate-900/50">
                             
                             <TableCell className="font-medium">
-                              <div className="font-bold text-foreground flex items-center gap-1.5">
+                              <div className="font-bold text-foreground flex items-center gap-1.5 flex-wrap">
                                 {w.employee_name}
+                                {w.is_active === false && (
+                                  <Badge variant="outline" className="text-[10px] bg-slate-100 text-slate-600 border-slate-300" title={w.left_date ? `Left on ${String(w.left_date).slice(0, 10)}` : "Former employee"}>
+                                    Left
+                                  </Badge>
+                                )}
                                 {hasAdj && (
                                   <Badge variant="outline" className="text-[10px] bg-amber-50 text-amber-700 border-amber-300">
                                     Adjusted
@@ -1526,7 +1933,7 @@ export function SalariesTab() {
                 <TableHeader>
                   <TableRow>
                     <TableHead>Employee</TableHead>
-                    <TableHead className="text-right">Monthly Gross (CTC)</TableHead>
+                    <TableHead className="text-right">CTC / Wage Rate</TableHead>
                     <TableHead className="text-right">Basic % (Amt)</TableHead>
                     <TableHead className="text-right">HRA % (Amt)</TableHead>
                     <TableHead className="text-center">PF (12%)</TableHead>
@@ -1538,57 +1945,120 @@ export function SalariesTab() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {monthlyEmployees.map((emp) => {
+                  {employees.map((emp) => {
                     const struct = parseEmployeeSalaryStructure(emp);
+                    const wageType = emp.wage_type || "monthly";
+                    const isWager = wageType === "daily" || wageType === "hourly";
+                    const isWagerDisabled = isWager && !dailyWagesEnabled;
+                    const wagerRate =
+                      wageType === "daily"
+                        ? Number(emp.daily_rate) || Number(emp.salary_structure?.daily_rate) || (emp.monthly_salary > 0 ? +(emp.monthly_salary / 26).toFixed(2) : 0)
+                        : Number(emp.hourly_rate) || Number(emp.salary_structure?.hourly_rate) || 0;
                     return (
-                      <TableRow key={emp.id} className="hover:bg-slate-50/60 dark:hover:bg-slate-900/60">
+                      <TableRow
+                        key={emp.id}
+                        title={isWagerDisabled ? "Turn on from Employee page" : undefined}
+                        onClick={isWagerDisabled ? () => navigate("/employees") : undefined}
+                        className={
+                          isWagerDisabled
+                            ? "bg-slate-100/80 dark:bg-slate-900/50 text-muted-foreground opacity-55 grayscale cursor-pointer"
+                            : "hover:bg-slate-50/60 dark:hover:bg-slate-900/60"
+                        }
+                      >
                         <TableCell className="font-medium">
-                          <div className="font-semibold">{emp.name}</div>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-semibold">{emp.name}</span>
+                            {emp.is_active === false && (
+                              <Badge
+                                variant="outline"
+                                className="bg-slate-100 text-slate-600 border-slate-300 text-[10px]"
+                                title={emp.salary_structure?.left_date ? `Left on ${emp.salary_structure.left_date}` : "Former employee"}
+                              >
+                                Left
+                              </Badge>
+                            )}
+                            {wageType === "daily" && (
+                              <Badge variant="outline" className="bg-amber-50 text-amber-700 border-amber-300 text-[10px]">
+                                Daily Wager
+                              </Badge>
+                            )}
+                            {wageType === "hourly" && (
+                              <Badge variant="outline" className="bg-sky-50 text-sky-700 border-sky-300 text-[10px]">
+                                Hourly Wager
+                              </Badge>
+                            )}
+                            {isWagerDisabled && (
+                              <Badge variant="outline" className="bg-slate-200 text-slate-700 border-slate-300 text-[10px]">
+                                Portal Off
+                              </Badge>
+                            )}
+                          </div>
                           <div className="text-xs text-muted-foreground">
                             {emp.employee_code || "EMP"} {emp.designation && `• ${emp.designation}`}
                           </div>
                         </TableCell>
 
                         <TableCell className="text-right font-bold text-foreground">
-                          {formatCurrency(struct.monthly_gross, currency)}
+                          {isWager ? (
+                            <span>
+                              {formatCurrency(wagerRate, currency)}
+                              <span className="text-xs font-normal text-muted-foreground">
+                                {wageType === "daily" ? "/day" : "/hr"}
+                              </span>
+                            </span>
+                          ) : (
+                            formatCurrency(struct.monthly_gross, currency)
+                          )}
                         </TableCell>
 
                         <TableCell className="text-right text-xs">
-                          <div className="font-medium">{struct.basic_percent}%</div>
-                          <div className="text-muted-foreground">{formatCurrency(struct.basic, currency)}</div>
+                          {isWager ? (
+                            <span className="text-muted-foreground">-</span>
+                          ) : (
+                            <>
+                              <div className="font-medium">{struct.basic_percent}%</div>
+                              <div className="text-muted-foreground">{formatCurrency(struct.basic, currency)}</div>
+                            </>
+                          )}
                         </TableCell>
 
                         <TableCell className="text-right text-xs">
-                          <div className="font-medium">{struct.hra_percent}%</div>
-                          <div className="text-muted-foreground">{formatCurrency(struct.hra, currency)}</div>
+                          {isWager ? (
+                            <span className="text-muted-foreground">-</span>
+                          ) : (
+                            <>
+                              <div className="font-medium">{struct.hra_percent}%</div>
+                              <div className="text-muted-foreground">{formatCurrency(struct.hra, currency)}</div>
+                            </>
+                          )}
                         </TableCell>
 
                         <TableCell className="text-center">
-                          {struct.pf_applicable ? (
+                          {!isWager && struct.pf_applicable ? (
                             <Badge variant="outline" className="bg-emerald-50 text-emerald-700 border-emerald-300 text-[10px]">
                               {struct.pf_capped ? "12% Capped" : "12% Full"}
                             </Badge>
                           ) : (
                             <Badge variant="outline" className="bg-slate-50 text-slate-500 text-[10px]">
-                              N/A
+                              {isWager ? "No Deduction" : "N/A"}
                             </Badge>
                           )}
                         </TableCell>
 
                         <TableCell className="text-center">
-                          {struct.esic_applicable ? (
+                          {!isWager && struct.esic_applicable ? (
                             <Badge variant="outline" className="bg-blue-50 text-blue-700 border-blue-300 text-[10px]">
                               0.75%
                             </Badge>
                           ) : (
                             <Badge variant="outline" className="bg-slate-50 text-slate-500 text-[10px]">
-                              N/A
+                              {isWager ? "No Deduction" : "N/A"}
                             </Badge>
                           )}
                         </TableCell>
 
                         <TableCell className="text-center text-xs">
-                          {struct.pt_applicable ? `₹${struct.pt_amount}/mo` : "N/A"}
+                          {!isWager && struct.pt_applicable ? `₹${struct.pt_amount}/mo` : isWager ? "No Deduction" : "N/A"}
                         </TableCell>
 
                         <TableCell className="text-right font-mono font-medium text-amber-700">
@@ -1596,7 +2066,9 @@ export function SalariesTab() {
                         </TableCell>
 
                         <TableCell className="text-center">
-                          {struct.signature_url ? (
+                          {isWagerDisabled ? (
+                            <span className="text-[11px] text-muted-foreground">Disabled</span>
+                          ) : struct.signature_url ? (
                             <div className="flex items-center justify-center gap-1.5">
                               <div
                                 className="w-12 h-6 border rounded bg-white dark:bg-slate-950 p-0.5 flex items-center justify-center cursor-pointer hover:border-blue-400 shadow-2xs"
@@ -1627,18 +2099,40 @@ export function SalariesTab() {
                         </TableCell>
 
                         <TableCell className="text-right">
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className="h-7 text-xs px-2.5 gap-1 text-primary border-primary/30"
-                            onClick={() => {
-                              setSelectedEmpForStructure(emp);
-                              setStructureModalOpen(true);
-                            }}
-                          >
-                            <Pencil className="w-3 h-3" />
-                            Configure
-                          </Button>
+                          {isWagerDisabled ? (
+                            <div
+                              className="inline-flex flex-col items-end gap-0.5 cursor-pointer"
+                              title="Turn on from Employee page"
+                              onClick={(ev) => {
+                                ev.stopPropagation();
+                                navigate("/employees");
+                              }}
+                            >
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                disabled
+                                className="h-7 text-xs px-2.5 gap-1 pointer-events-none opacity-60"
+                              >
+                                <Pencil className="w-3 h-3" />
+                                Configure
+                              </Button>
+                              <span className="text-[10px] text-primary underline">Turn on from Employee page</span>
+                            </div>
+                          ) : (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="h-7 text-xs px-2.5 gap-1 text-primary border-primary/30"
+                              onClick={() => {
+                                setSelectedEmpForStructure(emp);
+                                setStructureModalOpen(true);
+                              }}
+                            >
+                              <Pencil className="w-3 h-3" />
+                              Configure
+                            </Button>
+                          )}
                         </TableCell>
                       </TableRow>
                     );
@@ -1720,6 +2214,16 @@ export function SalariesTab() {
               </Table>
             </CardContent>
           </Card>
+        </TabsContent>
+
+        {/* SUB-TAB 5: PAYROLL SETTINGS & DEDUCTION RULES */}
+        <TabsContent value="settings" className="space-y-4">
+          <PayrollSettingsTab
+            employees={employees}
+            config={payrollRulesConfig}
+            onSaveConfig={handleSavePayrollRules}
+            saving={savingRules}
+          />
         </TabsContent>
 
       </Tabs>
@@ -2250,6 +2754,111 @@ export function SalariesTab() {
           onClose={() => setWagerSlipModalOpen(false)}
         />
       )}
+
+      {/* Export Monthly Salary & Attendance Excel Modal */}
+      <Dialog open={exportModalOpen} onOpenChange={setExportModalOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <FileSpreadsheet className="w-5 h-5 text-emerald-600" />
+              Export Salary &amp; Attendance Sheet
+            </DialogTitle>
+            <DDesc>
+              Download an Excel (.xlsx) workbook with each employee&apos;s salary calculation plus Present, Half Day, Leave (with leave types), and Absent day counts.
+            </DDesc>
+          </DialogHeader>
+
+          <div className="space-y-4 py-2">
+            <div className="grid grid-cols-2 gap-2 p-1 bg-muted rounded-lg">
+              <button
+                type="button"
+                onClick={() => setExportPeriodMode("month")}
+                className={`py-1.5 px-3 rounded-md text-xs font-medium transition-colors ${
+                  exportPeriodMode === "month"
+                    ? "bg-background text-foreground shadow-sm"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                Select Month
+              </button>
+              <button
+                type="button"
+                onClick={() => setExportPeriodMode("custom")}
+                className={`py-1.5 px-3 rounded-md text-xs font-medium transition-colors ${
+                  exportPeriodMode === "custom"
+                    ? "bg-background text-foreground shadow-sm"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                Custom Date Range
+              </button>
+            </div>
+
+            {exportPeriodMode === "month" ? (
+              <div className="space-y-2">
+                <Label htmlFor="export-salary-month">Select Month to Export</Label>
+                <Input
+                  id="export-salary-month"
+                  type="month"
+                  value={exportMonth}
+                  onChange={(e) => setExportMonth(e.target.value)}
+                />
+                {exportMonth && (
+                  <p className="text-xs text-muted-foreground">
+                    Exports{" "}
+                    <span className="font-semibold text-foreground">
+                      {format(parseISO(`${exportMonth}-01`), "MMMM yyyy")}
+                    </span>{" "}
+                    ({format(startOfMonth(parseISO(`${exportMonth}-01`)), "dd MMM yyyy")} to{" "}
+                    {format(endOfMonth(parseISO(`${exportMonth}-01`)), "dd MMM yyyy")})
+                  </p>
+                )}
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="export-start-date">From Date</Label>
+                  <Input
+                    id="export-start-date"
+                    type="date"
+                    value={exportStartDate}
+                    onChange={(e) => setExportStartDate(e.target.value)}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="export-end-date">To Date</Label>
+                  <Input
+                    id="export-end-date"
+                    type="date"
+                    value={exportEndDate}
+                    onChange={(e) => setExportEndDate(e.target.value)}
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="rounded-lg border bg-muted/40 p-3 text-xs text-muted-foreground space-y-1">
+              <p className="font-semibold text-foreground">Included in Excel (.xlsx):</p>
+              <p>• Sheet 1 (Salary &amp; Attendance): Present, Half Day, Leave Days, Leave Details, Holidays/Offs, Absent Days, Payable/LOP Days, CTC, Overtime, Earned Gross, Deductions &amp; Net Pay</p>
+              <p>• Sheet 2 (Leave Details): Employee-wise leave types, dates, days, status &amp; reasons</p>
+            </div>
+          </div>
+
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setExportModalOpen(false)} disabled={exportingExcel}>
+              Cancel
+            </Button>
+            <Button
+              onClick={handleExportSalaryExcel}
+              disabled={exportingExcel}
+              className="gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white"
+            >
+              <Download className="w-4 h-4" />
+              {exportingExcel ? "Exporting..." : "Download Excel"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
     </div>
   );

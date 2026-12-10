@@ -12,9 +12,11 @@ import {
   IndianRupee, Wallet, ShoppingCart, FileText, AlertTriangle, BarChart as BarChartIcon,
   Plus, Users, Phone, PhoneCall, TrendingUp, TrendingDown, Clock, CheckCircle2,
   FilePlus2, Receipt, CreditCard, UserPlus, UserCircle, Briefcase, Mail, Activity, PackagePlus, FileSpreadsheet, Upload, Building2, BookOpen,
-  Boxes, Flame, ShieldAlert, Hourglass, ArrowUpRight, Tag, Sparkles, RefreshCcw, PackageX, BadgePercent, AlertOctagon
+  Boxes, Flame, ShieldAlert, Hourglass, ArrowUpRight, Tag, Sparkles, RefreshCcw, PackageX, BadgePercent, AlertOctagon, Lock
 } from "lucide-react";
 import { isRetailOrg } from "@/lib/business-category";
+import { useSubscription } from "@/hooks/use-subscription";
+import { normalizePlanKey } from "@/lib/subscription";
 import {
   AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer,
   PieChart, Pie, Cell, BarChart, Bar, Legend
@@ -80,6 +82,16 @@ function computeShiftStatus(clockInTime: string, shift: any): string {
 export default function DashboardPage() {
   const navigate = useNavigate();
   const org = useAppStore((s) => s.organization);
+  const { subscriptionPlan } = useSubscription();
+  const effectivePlan = subscriptionPlan || (org as any)?.subscription_plan || "free";
+  const isSuiteActive =
+    effectivePlan.toLowerCase().trim() === "suite" ||
+    effectivePlan.toLowerCase().trim() === "plan_3" ||
+    effectivePlan.toLowerCase().includes("suite") ||
+    effectivePlan.toLowerCase().includes("flagship");
+  const activePlans = effectivePlan.toLowerCase().split("+").map((p) => normalizePlanKey(p));
+  const hasPlan = (p: string) => isSuiteActive || activePlans.includes(p);
+  const isAccountingUnlocked = hasPlan("accounting");
   const [loading, setLoading] = useState(true);
 
   const [dateFilter, setDateFilter] = useState("30days");
@@ -594,9 +606,44 @@ export default function DashboardPage() {
               <SelectItem value="1year">Last 1 Year</SelectItem>
             </SelectContent>
           </Select>
-          <Button className="bg-slate-900 hover:bg-slate-800">
-            <Plus className="h-4 w-4 mr-2" /> Create
-          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button className="bg-slate-900 hover:bg-slate-800">
+                <Plus className="h-4 w-4 mr-2" /> Create
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-56">
+              {[
+                { label: isRetail ? "Counter Bill / Invoice" : "Create Invoice", url: "/invoices/new", icon: FilePlus2, locked: false },
+                ...(!isRetail ? [{ label: "Create Quotation", url: "/estimates/new", icon: FileText, locked: false }] : []),
+                { label: "Add Item", url: "/items?add=1", icon: PackagePlus, locked: false },
+                { label: isRetail ? "Add Customer" : "Add Client", url: "/clients?add=1", icon: UserCircle, locked: false },
+                { label: "Add Purchase Bill", url: "/purchase-invoices/new", icon: FileSpreadsheet, locked: !isAccountingUnlocked },
+                { label: "Add Expense", url: "/expenses?add=1", icon: Receipt, locked: !isAccountingUnlocked },
+                { label: "Add Vendor", url: "/vendors?add=1", icon: Building2, locked: !isAccountingUnlocked },
+                { label: "Add Employee", url: "/employees?add=1", icon: Briefcase, locked: false },
+                { label: "Add Lead", url: "/leads?add=1", icon: UserPlus, locked: false },
+              ].map((item) => {
+                const Icon = item.icon;
+                return (
+                  <DropdownMenuItem
+                    key={item.label}
+                    disabled={item.locked}
+                    onClick={item.locked ? undefined : () => navigate(item.url)}
+                    className={
+                      item.locked
+                        ? "text-slate-400 opacity-60 cursor-not-allowed focus:bg-transparent focus:text-slate-400"
+                        : "cursor-pointer"
+                    }
+                  >
+                    <Icon className="h-4 w-4 mr-2 shrink-0" />
+                    <span className="flex-1">{item.label}</span>
+                    {item.locked && <Lock className="h-3.5 w-3.5 ml-2 text-slate-400 shrink-0" />}
+                  </DropdownMenuItem>
+                );
+              })}
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       </div>
 
