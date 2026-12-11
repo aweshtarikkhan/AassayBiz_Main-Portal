@@ -1000,7 +1000,7 @@ export default function InvoiceDetailPage() {
       <div ref={invoiceRef}>
         <div className="bg-muted p-4 sm:p-8 overflow-auto border-y flex justify-center">
           <div className={getDocumentPreviewClass(effectiveOrg.template_style, effectiveOrg.template_paper_size)}>
-            <StyledInvoiceTemplate org={effectiveOrg} invoice={invoice} lines={lines} fmt={fmt} type="invoice" taxBreakdown={taxBreakdown} isInterstate={isInterstate} />
+            <StyledInvoiceTemplate org={effectiveOrg} invoice={invoice} lines={lines} fmt={fmt} type="invoice" taxBreakdown={taxBreakdown} isInterstate={isInterstate} showSignature={(invoice?.metadata as any)?.show_signature !== false} />
           </div>
         </div>
       </div>

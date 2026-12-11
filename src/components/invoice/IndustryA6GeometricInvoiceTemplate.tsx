@@ -1,4 +1,5 @@
 import React from "react";
+import { OrgSignatureVisual } from "./OrgBrandingHelpers";
 import { QRCodeSVG } from "qrcode.react";
 import { computeDocumentTotals } from "@/lib/invoiceCalculations";
 import { Calendar, CreditCard, Handshake } from "lucide-react";
@@ -34,6 +35,7 @@ export function IndustryA6GeometricInvoiceTemplate({
 
   const rawBillToObj = invoice?.billing_address || (invoice?.clients as any)?.billing_address;
   const parsedBillTo = typeof rawBillToObj === "string" ? (() => { try { return JSON.parse(rawBillToObj); } catch { return null; } })() : rawBillToObj;
+  const rawShippingObj = invoice?.shipping_address || (invoice?.clients as any)?.shipping_address;
 
   const rawClientName = (invoice?.metadata as any)?.client_name || (parsedBillTo && typeof parsedBillTo === "object" ? parsedBillTo.name : null) || (invoice.clients as any)?.display_name || (invoice.clients as any)?.company_name || (invoice.vendors as any)?.name || (invoice as any)?.client_name || "";
   const clientName = (rawClientName === "Walk-in Customer") ? "" : rawClientName;
@@ -131,9 +133,9 @@ export function IndustryA6GeometricInvoiceTemplate({
 
   // Tax calculations
   const avgRate = lines.length > 0 ? lines[0]?.tax_rate || 18 : 18;
-  const cgstAmount = !effectiveIsInterstate ? taxTotal / 2 : 0;
-  const sgstAmount = !effectiveIsInterstate ? taxTotal / 2 : 0;
-  const igstAmount = effectiveIsInterstate ? taxTotal : 0;
+  const cgstAmount = !effectiveIsInterstate ? totalTaxAmt / 2 : 0;
+  const sgstAmount = !effectiveIsInterstate ? totalTaxAmt / 2 : 0;
+  const igstAmount = effectiveIsInterstate ? totalTaxAmt : 0;
 
   return (
     <div className="w-full max-w-[105mm] mx-auto bg-white text-slate-900 font-sans text-[8px] leading-tight select-none border border-slate-300 shadow-sm relative overflow-hidden print:border-none print:shadow-none print:p-0">
@@ -376,13 +378,9 @@ export function IndustryA6GeometricInvoiceTemplate({
 
           <div className="text-center flex flex-col justify-end items-center h-full">
             <div className="text-[6.5px] font-bold text-slate-700 mb-0.5">For {org?.name || "Your Business"}</div>
-            {org?.signature_url ? (
-              <img src={org.signature_url} alt="Signature" className="max-h-6 object-contain mb-0.5" />
-            ) : (
-              <svg className="w-20 h-6 text-slate-800 mb-0.5" viewBox="0 0 100 30" fill="none" stroke="currentColor" strokeWidth="1.5">
-                <path d="M 5,20 Q 20,5 35,22 T 60,15 T 85,18" />
-              </svg>
-            )}
+            <div className="min-h-[24px] flex items-end justify-center mb-0.5">
+              <OrgSignatureVisual org={org} showSignature={showSignature} maxHeight={26} fontSize={18} />
+            </div>
             <div className="w-full border-t border-slate-700 pt-0.5 font-bold text-[7px] text-[#092147] uppercase tracking-tight">
               Authorised Signatory
             </div>

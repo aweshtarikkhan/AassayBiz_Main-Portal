@@ -39,6 +39,7 @@ import { useToast } from "@/hooks/use-toast";
 import { LockedFeature } from "@/components/subscription/LockedFeature";
 import { PlanSelectorModal } from "@/components/shared/PlanSelectorModal";
 import { useSubscription } from "@/hooks/use-subscription";
+import { isRetailOrg } from "@/lib/business-category";
 import { hasModuleAccess } from "@/lib/subscription";
 import { getOrgCategory, BUSINESS_CATEGORIES } from "@/lib/business-category";
 
@@ -59,6 +60,7 @@ export default function SettingsPage() {
   const [showUpgradeModal, setShowUpgradeModal] = useState(false);
   const effectivePlan = subscriptionPlan || org?.subscription_plan || 'free';
   const isIntegrationUnlocked = hasModuleAccess(effectivePlan, 'outreach');
+  const isRetail = isRetailOrg(org);
 
   // Profile form
   const [profileForm, setProfileForm] = useState({
@@ -243,30 +245,12 @@ export default function SettingsPage() {
   }, [profile, user, org?.id]);
 
   
-  const handleAddReferredByOption = () => {
-    const val = newReferredByOption.trim();
-    if (!val) return;
-    const currentOptions = Array.isArray(orgForm.invoice_preferences?.referred_by_options)
-      ? orgForm.invoice_preferences.referred_by_options
-      : [];
-    if (!currentOptions.includes(val)) {
-      const nextOptions = [...currentOptions, val];
-      setOrgForm((prev: any) => ({
-        ...prev,
-        invoice_preferences: {
-          ...(prev.invoice_preferences || {}),
-          referred_by_options: nextOptions,
-        }
-      }));
-    }
-    setNewReferredByOption("");
-  };
-
-  const handleRemoveReferredByOption = (idxToRemove: number) => {
-    const currentOptions = Array.isArray(orgForm.invoice_preferences?.referred_by_options)
-      ? orgForm.invoice_preferences.referred_by_options
-      : [];
-    const nextOptions = currentOptions.filter((_, i) => i !== idxToRemove);
+  const persistReferredByOptions = async (nextOptions: string[]) => {
+    const nextPrefs = {
+      ...((org as any)?.invoice_preferences || {}),
+      ...(orgForm.invoice_preferences || {}),
+      referred_by_options: nextOptions,
+    };
     setOrgForm((prev: any) => ({
       ...prev,
       invoice_preferences: {
@@ -274,6 +258,39 @@ export default function SettingsPage() {
         referred_by_options: nextOptions,
       }
     }));
+    if (!org?.id) return;
+    setOrganization({ ...(org as any), invoice_preferences: nextPrefs } as any);
+    const { error } = await (supabase as any)
+      .from("organizations")
+      .update({ invoice_preferences: nextPrefs })
+      .eq("id", org.id);
+    if (error) {
+      toast({ title: "Failed to save categories", description: error.message, variant: "destructive" });
+    }
+  };
+
+  const handleAddReferredByOption = async () => {
+    const raw = newReferredByOption.trim();
+    if (!raw) return;
+    const parts = raw.split(",").map((s) => s.trim()).filter(Boolean);
+    if (parts.length === 0) return;
+    const currentOptions = Array.isArray(orgForm.invoice_preferences?.referred_by_options)
+      ? orgForm.invoice_preferences.referred_by_options
+      : [];
+    const nextOptions = [...currentOptions];
+    parts.forEach((p) => {
+      if (!nextOptions.includes(p)) nextOptions.push(p);
+    });
+    setNewReferredByOption("");
+    await persistReferredByOptions(nextOptions);
+  };
+
+  const handleRemoveReferredByOption = async (idxToRemove: number) => {
+    const currentOptions = Array.isArray(orgForm.invoice_preferences?.referred_by_options)
+      ? orgForm.invoice_preferences.referred_by_options
+      : [];
+    const nextOptions = currentOptions.filter((_, i) => i !== idxToRemove);
+    await persistReferredByOptions(nextOptions);
   };
 
   const handlePhoneChange = (val: string) => {
@@ -1373,16 +1390,20 @@ export default function SettingsPage() {
                 </CardContent>
               </Card>
 
-              {/* Referred By / Doctor Settings (Retail Mode) */}
+              {/* Referred By / Doctor (Retail) or Referred By / Prepared By (Industrial) Settings */}
               <Card>
                 <CardHeader className="flex flex-row items-center justify-between">
                   <div>
                     <CardTitle className="text-base flex items-center gap-2">
                       <UserCheck className="h-5 w-5 text-primary" />
-                      Referred By / Doctor Preferences (Retail Mode)
+                      {isRetail
+                        ? "Custom Field (Referred By / Doctor Name)"
+                        : "Custom Field (Referred By / Prepared By)"}
                     </CardTitle>
                     <CardDescription>
-                      Configure Doctor or Referrer options to appear on retail invoices instead of shipping address.
+                      {isRetail
+                        ? "Create multiple custom categories (e.g. Referred By, Doctor Name, Consultant) for the Invoice Builder dropdown."
+                        : "Create multiple custom categories (e.g. Referred By, Prepared By, Created By, Consultant) for the Invoice Builder dropdown."}
                     </CardDescription>
                   </div>
                   <Button size="sm" onClick={saveOrg}>Save Preferences</Button>
@@ -1390,8 +1411,14 @@ export default function SettingsPage() {
                 <CardContent className="space-y-4">
                   <div className="flex items-center justify-between pb-3 border-b">
                     <div className="space-y-0.5">
-                      <Label className="text-sm font-medium">Enable "Add Referred By" on Invoices</Label>
-                      <p className="text-xs text-muted-foreground">Allows choosing a Doctor or Referrer in the Invoice Builder (replaces Ship To on retail invoices)</p>
+                      <Label className="text-sm font-medium">
+                        {isRetail
+                          ? 'Enable "Custom Field (Referred By / Doctor Name)" on Invoices'
+                          : 'Enable "Custom Field (Referred By / Prepared By)" on Invoices'}
+                      </Label>
+                      <p className="text-xs text-muted-foreground">
+                        Allows picking any created category from the dropdown in Invoice Builder and printing it on invoice PDFs.
+                      </p>
                     </div>
                     <Switch
                       checked={orgForm.invoice_preferences?.show_referred_by !== false}
@@ -1399,48 +1426,30 @@ export default function SettingsPage() {
                     />
                   </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div className="space-y-1.5">
-                      <Label className="text-xs font-semibold">Field Label Name</Label>
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-semibold">
+                      Add Custom Field Categories
+                    </Label>
+                    <div className="flex gap-2">
                       <Input
-                        placeholder="e.g. Referred By, Doctor Name, Consultant"
-                        value={orgForm.invoice_preferences?.referred_by_label ?? "Referred By"}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setOrgForm((prev: any) => ({
-                            ...prev,
-                            invoice_preferences: {
-                              ...(prev.invoice_preferences || {}),
-                              referred_by_label: val,
-                            }
-                          }));
+                        placeholder={isRetail ? "e.g. Referred By, Doctor Name, Consultant" : "e.g. Referred By, Prepared By, Created By, Consultant"}
+                        value={newReferredByOption}
+                        onChange={(e) => setNewReferredByOption(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            handleAddReferredByOption();
+                          }
                         }}
-                        className="h-9 text-xs"
+                        className="h-9 text-xs flex-1"
                       />
-                      <p className="text-[11px] text-muted-foreground">This label will be shown in the invoice builder and printed on invoice PDFs.</p>
+                      <Button type="button" size="sm" onClick={handleAddReferredByOption} className="h-9 px-3">
+                        <Plus className="h-4 w-4 mr-1" /> Add
+                      </Button>
                     </div>
-
-                    <div className="space-y-1.5">
-                      <Label className="text-xs font-semibold">Add Referrer / Doctor Names</Label>
-                      <div className="flex gap-2">
-                        <Input
-                          placeholder="e.g. Dr. Amit Sharma, Dr. Pooja Verma"
-                          value={newReferredByOption}
-                          onChange={(e) => setNewReferredByOption(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") {
-                              e.preventDefault();
-                              handleAddReferredByOption();
-                            }
-                          }}
-                          className="h-9 text-xs flex-1"
-                        />
-                        <Button type="button" size="sm" onClick={handleAddReferredByOption} className="h-9 px-3">
-                          <Plus className="h-4 w-4 mr-1" /> Add
-                        </Button>
-                      </div>
-                      <p className="text-[11px] text-muted-foreground">Press Enter or click Add. Added names will appear in the Invoice Builder dropdown.</p>
-                    </div>
+                    <p className="text-[11px] text-muted-foreground">
+                      Press Enter or click Add (you can add multiple separated by commas or one by one). All added categories appear in the Invoice Builder dropdown.
+                    </p>
                   </div>
 
                   {Array.isArray(orgForm.invoice_preferences?.referred_by_options) && orgForm.invoice_preferences.referred_by_options.length > 0 && (

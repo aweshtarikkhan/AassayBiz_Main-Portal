@@ -1,4 +1,5 @@
 import { InvoiceTotalsTable } from "./InvoiceTotalsTable";
+import { OrgSignatureVisual } from "./OrgBrandingHelpers";
 import { getAdaptiveCompanyNameStyle, splitCompanyNameIntoTwoLines } from "@/lib/document-templates";
 import { resolveLineTaxRate, computeDocumentTotals, computeLineFinancials } from "@/lib/invoiceCalculations";
 import { useMemo } from "react";
@@ -569,7 +570,10 @@ export function ProfessionalNavyInvoiceTemplate({
         </div>
 
         <div style={{ textAlign: "center", width: 220 }}>
-          <div style={{ fontSize: 10, fontWeight: 700, marginBottom: 40 }}>For {org?.name?.toUpperCase()}</div>
+          <div style={{ fontSize: 10, fontWeight: 700, marginBottom: 6 }}>For {org?.name?.toUpperCase()}</div>
+          <div style={{ minHeight: 40, display: "flex", alignItems: "flex-end", justifyContent: "center", marginBottom: 4 }}>
+            <OrgSignatureVisual org={org} showSignature={showSignature} maxHeight={42} fontSize={26} />
+          </div>
           <div style={{ height: 1, backgroundColor: grayBorder, width: "100%", marginBottom: 4 }}></div>
           <div style={{ fontSize: 10, fontWeight: 600 }}>Authorized Signatory</div>
         </div>

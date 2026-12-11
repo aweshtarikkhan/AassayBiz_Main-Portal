@@ -1,4 +1,5 @@
 import React from "react";
+import { OrgSignatureVisual, resolveOrgLogoUrl } from "./OrgBrandingHelpers";
 import { numberToWords } from "@/lib/number-to-words";
 import { getAdaptiveCompanyNameStyle } from "@/lib/document-templates";
 import { computeDocumentTotals } from "@/lib/invoiceCalculations";
@@ -150,6 +151,9 @@ export function CorporateMaroonInvoiceTemplate({
       <div className="flex justify-between items-start gap-4 mb-3">
         {/* Left: Organization Details */}
         <div className="flex-1 space-y-1">
+          {resolveOrgLogoUrl(org) && (
+            <img src={resolveOrgLogoUrl(org)!} alt={org?.name || "Logo"} className="h-12 max-w-[150px] object-contain mb-1.5" />
+          )}
           <div className="text-[#6b1a1a] font-black text-2xl tracking-tight uppercase leading-none">
             {org?.name || "YOUR BUSINESS NAME"}
           </div>
@@ -270,7 +274,7 @@ export function CorporateMaroonInvoiceTemplate({
           <tbody className="divide-y divide-[#d9cfb8]">
             {lines.map((l, idx) => {
               const lineTotal = Number(l.quantity || 1) * Number(l.rate || 0);
-              const lineGst = l.tax_rate ?? avgRate;
+              const lineGst = l.tax_rate ?? (hasGst ? 18 : 0);
               return (
                 <tr key={idx} className="border-b border-[#d9cfb8] hover:bg-neutral-50/50">
                   <td className="py-2 px-2 text-center font-medium text-neutral-600 border-r border-[#d9cfb8]">{idx + 1}</td>
@@ -428,11 +432,9 @@ export function CorporateMaroonInvoiceTemplate({
           <div className="text-[10.5px] font-bold text-[#222] mb-1">
             For {org?.name || "YOUR BUSINESS NAME"}
           </div>
-          {org?.signature_url ? (
-            <img src={org.signature_url} alt="Signature" className="max-h-12 object-contain mx-auto mb-1" />
-          ) : (
-            <div className="h-10" />
-          )}
+          <div className="min-h-[40px] flex items-end justify-center mb-1">
+            <OrgSignatureVisual org={org} showSignature={showSignature} maxHeight={44} fontSize={26} />
+          </div>
           <div className="w-56 mx-auto border-t border-[#444] pt-1 text-[#222] font-bold">
             Authorised Signatory
           </div>

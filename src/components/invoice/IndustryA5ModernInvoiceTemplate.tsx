@@ -1,4 +1,5 @@
 import React from "react";
+import { OrgSignatureVisual } from "./OrgBrandingHelpers";
 import { Phone, Mail, MapPin } from "lucide-react";
 import { computeDocumentTotals } from "@/lib/invoiceCalculations";
 
@@ -33,6 +34,8 @@ export function IndustryA5ModernInvoiceTemplate({
 
   const rawBillToObj = invoice?.billing_address || (invoice?.clients as any)?.billing_address;
   const parsedBillTo = typeof rawBillToObj === "string" ? (() => { try { return JSON.parse(rawBillToObj); } catch { return null; } })() : rawBillToObj;
+  const rawShipToObj = invoice?.shipping_address || (invoice?.clients as any)?.shipping_address;
+  const parsedShipTo = typeof rawShipToObj === "string" ? (() => { try { return JSON.parse(rawShipToObj); } catch { return null; } })() : rawShipToObj;
 
   const rawClientName = (invoice?.metadata as any)?.client_name || (parsedBillTo && typeof parsedBillTo === "object" ? parsedBillTo.name : null) || (invoice.clients as any)?.display_name || (invoice.clients as any)?.company_name || (invoice.vendors as any)?.name || (invoice as any)?.client_name || "";
   const clientName = (rawClientName === "Walk-in Customer") ? "" : rawClientName;
@@ -317,13 +320,13 @@ export function IndustryA5ModernInvoiceTemplate({
           {/* Signature */}
           {showSignature && (
             <div className="mt-4 pt-2">
-              <div className="font-serif italic text-base text-slate-800 font-bold mb-0.5">
-                {org?.name ? org.name.split(" ")[0] : "Authorized"}
+              <div className="min-h-[32px] flex items-end mb-0.5">
+                <OrgSignatureVisual org={org} showSignature={showSignature} maxHeight={34} fontSize={22} />
               </div>
               <div className="w-36 border-t border-slate-800 pt-0.5 text-[9.5px] font-bold text-slate-900 uppercase tracking-tight">
-                Your Name & Signature
+                For {org?.name || "Authorized"}
               </div>
-              <div className="text-[8.5px] text-slate-500">Designation / Authorized Signatory</div>
+              <div className="text-[8.5px] text-slate-500">Authorised Signatory</div>
             </div>
           )}
         </div>

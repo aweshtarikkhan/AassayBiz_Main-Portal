@@ -1,4 +1,5 @@
 import React from "react";
+import { OrgSignatureVisual, resolveOrgLogoUrl } from "./OrgBrandingHelpers";
 import { resolveLineTaxRate, computeDocumentTotals } from "@/lib/invoiceCalculations";
 
 interface IndustryA6MonochromeInvoiceTemplateProps {
@@ -118,9 +119,9 @@ export function IndustryA6MonochromeInvoiceTemplate({
 
   // Tax calculations
   const avgRate = lines.length > 0 ? lines[0]?.tax_rate || 18 : 18;
-  const cgstAmount = !effectiveIsInterstate ? taxTotal / 2 : 0;
-  const sgstAmount = !effectiveIsInterstate ? taxTotal / 2 : 0;
-  const igstAmount = effectiveIsInterstate ? taxTotal : 0;
+  const cgstAmount = !effectiveIsInterstate ? totalTaxAmt / 2 : 0;
+  const sgstAmount = !effectiveIsInterstate ? totalTaxAmt / 2 : 0;
+  const igstAmount = effectiveIsInterstate ? totalTaxAmt : 0;
 
   return (
     <div className="w-full max-w-[105mm] mx-auto bg-white text-black p-3 font-sans text-[8px] leading-tight select-none border border-black shadow-sm print:border-none print:shadow-none print:p-0">
@@ -131,6 +132,9 @@ export function IndustryA6MonochromeInvoiceTemplate({
             {titleText}
           </div>
           <div className="text-[7.5px] leading-snug text-neutral-800">
+            {resolveOrgLogoUrl(org) && (
+              <img src={resolveOrgLogoUrl(org)!} alt={org?.name || "Logo"} className="h-7 max-w-[90px] object-contain mb-1" />
+            )}
             <span className="font-bold text-black block">From:</span>
             <span className="font-black text-[9.5px] text-black uppercase tracking-tight block">{org?.name || "Business Name"}</span>
             <div className="text-neutral-700">{orgAddressStr}</div>
@@ -353,11 +357,9 @@ export function IndustryA6MonochromeInvoiceTemplate({
         </div>
 
         <div className="text-center flex flex-col justify-end items-center h-full">
-          {org?.signature_url ? (
-            <img src={org.signature_url} alt="Signature" className="max-h-7 object-contain mb-0.5" />
-          ) : (
-            <div className="h-7" />
-          )}
+          <div className="min-h-[26px] flex items-end justify-center mb-0.5">
+            <OrgSignatureVisual org={org} showSignature={showSignature} maxHeight={28} fontSize={18} />
+          </div>
           <div className="w-full border-t border-black pt-0.5 font-bold text-[7px] text-black uppercase tracking-tight">
             Authorised Signatory
           </div>

@@ -170,14 +170,61 @@ export function AppSidebar() {
   const featureStore = useFeatureStore();
   const { isTaskEnabled, isExpenseEnabled } = resolveOrgModuleAccess(org, featureStore);
   const isCrmTeamEnabled = true;
-  const [activeSuite, setActiveSuite] = useState<string>("business_management");
 
-  const retailSuites = [
+  const getSuiteFromPath = (path: string): string | null => {
+    if (["/employees", "/attendance", "/tasks", "/leaves", "/employee-expenses", "/shifts", "/employee-documents", "/payroll", "/hr-reports"].some(p => path === p || path.startsWith(p + "/"))) {
+      return "people";
+    }
+    if (["/crm-report", "/leads", "/crm-team", "/calendar", "/crm/automations", "/tickets", "/crm/integrations"].some(p => path === p || path.startsWith(p + "/"))) {
+      return "crm";
+    }
+    if (["/promotion-reports", "/marketing/posters", "/campaigns", "/marketing/templates", "/journeys", "/message-logs"].some(p => path === p || path.startsWith(p + "/"))) {
+      return "marketing";
+    }
+    if (["/emails", "/chats"].some(p => path === p || path.startsWith(p + "/"))) {
+      return "outreach";
+    }
+    if (path === "/feedback" || path.startsWith("/feedback/")) {
+      return "feedback";
+    }
+    if (path === "/business-analysis" || path.startsWith("/business-analysis/") || path === "/ai-analysis" || path.startsWith("/ai-analysis/")) {
+      return "ai-analysis";
+    }
+    if (["/settings", "/audit-logs", "/admin"].some(p => path === p || path.startsWith(p + "/"))) {
+      return "settings";
+    }
+    if (["/invoices", "/quotations", "/clients", "/credit-notes", "/payments", "/delivery-challans", "/recurring-invoices", "/vendors", "/purchase-orders", "/grns", "/purchase-invoices", "/vendor-payments", "/purchase-returns", "/expenses", "/accounts", "/journal", "/bank-accounts", "/cash-flow", "/items", "/inventory", "/warehouses", "/branches", "/reports", "/sales-reports", "/purchase-accounting-reports", "/inventory-reports", "/accounting-reports", "/business-report", "/profit-loss", "/gst-returns", "/tds", "/inventory-valuation", "/aging-details", "/statements"].some(p => path === p || path.startsWith(p + "/"))) {
+      return "business_management";
+    }
+    return null;
+  };
+
+  const [activeSuite, setActiveSuite] = useState<string>(() => {
+    const fromPath = getSuiteFromPath(location.pathname);
+    if (fromPath) return fromPath;
+    try {
+      return sessionStorage.getItem("aassay_active_suite") || "business_management";
+    } catch {
+      return "business_management";
+    }
+  });
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem("aassay_active_suite", activeSuite);
+    } catch {}
+  }, [activeSuite]);
+
+  const retailSuitesLine1 = [
     { key: "business_management", label: "Business Accounting", shortLabel: "Accounts", icon: Calculator },
     { key: "people", label: "Business HR", shortLabel: "HR", icon: UserCog },
     { key: "crm", label: "Business CRM", shortLabel: "CRM", icon: Briefcase },
+  ];
+
+  const retailSuitesLine2 = [
     { key: "marketing", label: "Business Marketing", shortLabel: "Marketing", icon: Send },
     { key: "outreach", label: "Business Integration", shortLabel: "Connect", icon: MessageCircle },
+    { key: "settings", label: "System & Settings", shortLabel: "Settings", icon: Settings },
   ];
 
   // Industrial Suites (2 Rows)
@@ -479,23 +526,9 @@ export function AppSidebar() {
 
   // Auto-sync active suite with current route so current page is never hidden
   useEffect(() => {
-    const path = location.pathname;
-    if (["/employees", "/attendance", "/tasks", "/leaves", "/employee-expenses", "/shifts", "/employee-documents", "/payroll", "/hr-reports"].some(p => path === p || path.startsWith(p + "/"))) {
-      setActiveSuite("people");
-    } else if (["/crm-report", "/leads", "/crm-team", "/calendar", "/crm/automations", "/tickets", "/crm/integrations"].some(p => path === p || path.startsWith(p + "/"))) {
-      setActiveSuite("crm");
-    } else if (["/promotion-reports", "/marketing/posters", "/campaigns", "/marketing/templates", "/journeys", "/message-logs"].some(p => path === p || path.startsWith(p + "/"))) {
-      setActiveSuite("marketing");
-    } else if (["/emails", "/chats"].some(p => path === p || path.startsWith(p + "/"))) {
-      setActiveSuite("outreach");
-    } else if (path === "/feedback" || path.startsWith("/feedback/")) {
-      setActiveSuite("feedback");
-    } else if (path === "/business-analysis" || path.startsWith("/business-analysis/") || path === "/ai-analysis" || path.startsWith("/ai-analysis/")) {
-      setActiveSuite("ai-analysis");
-    } else if (["/settings", "/audit-logs", "/admin"].some(p => path === p || path.startsWith(p + "/"))) {
-      setActiveSuite("settings");
-    } else if (["/invoices", "/quotations", "/clients", "/credit-notes", "/payments", "/delivery-challans", "/recurring-invoices", "/vendors", "/purchase-orders", "/grns", "/purchase-invoices", "/vendor-payments", "/purchase-returns", "/expenses", "/accounts", "/journal", "/bank-accounts", "/cash-flow", "/items", "/inventory", "/warehouses", "/branches", "/reports", "/sales-reports", "/purchase-accounting-reports", "/inventory-reports", "/accounting-reports", "/business-report", "/profit-loss", "/gst-returns", "/tds", "/inventory-valuation", "/aging-details", "/statements"].some(p => path === p || path.startsWith(p + "/"))) {
-      setActiveSuite("business_management");
+    const fromPath = getSuiteFromPath(location.pathname);
+    if (fromPath) {
+      setActiveSuite(fromPath);
     }
   }, [location.pathname]);
 
@@ -902,7 +935,7 @@ export function AppSidebar() {
         <SidebarGroup className={cn("p-0 mt-2", collapsed && "flex flex-col items-center")}>
           <SidebarGroupContent>
             <SidebarMenu className={cn(collapsed && "items-center")}>
-              {(isRetail || activeSuite === "settings" || isSettingsActive || settingsOpen) && (userRole === 'admin' || userRole === 'owner' || userPermissions.includes('settings_access')) && (
+              {(activeSuite === "settings" || isSettingsActive || settingsOpen) && (userRole === 'admin' || userRole === 'owner' || userPermissions.includes('settings_access')) && (
                 <>
                   <SidebarMenuItem id="group-settings" className={cn(collapsed && "flex justify-center")}>
                     <SidebarMenuButton
@@ -1020,52 +1053,92 @@ export function AppSidebar() {
                 <span className="text-[10px] uppercase tracking-wider text-slate-300 font-bold">Business Suites</span>
                 <span className="text-[9.5px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 font-bold">Retail</span>
               </div>
-              <div className="grid grid-cols-5 gap-1 p-1 bg-slate-950/80 rounded-xl border border-slate-800">
-                {retailSuites.map((suite) => {
-                  const Icon = suite.icon;
-                  const isSelected = activeSuite === suite.key;
-                  return (
-                    <button
-                      key={suite.key}
-                      type="button"
-                      onClick={() => {
-                        setActiveSuite(suite.key);
-                        setSettingsOpen(false);
-                        setOpenGroups(prev => ({
-                          ...prev,
-                          [suite.key]: true,
-                          ...(suite.key === "business_management" ? {
-                            sales: true,
-                            catalog: true,
-                            purchases: true,
-                            accounting: true,
-                            reports: true,
-                          } : {})
-                        }));
-                      }}
-                      className={cn(
-                        "flex flex-col items-center justify-center py-2 px-0.5 rounded-lg transition-all text-center group min-w-0 select-none",
-                        isSelected
-                          ? "bg-amber-500 text-slate-950 font-extrabold shadow-md ring-1 ring-amber-400"
-                          : "text-slate-200 hover:text-white hover:bg-slate-800/90"
-                      )}
-                      title={suite.label}
-                    >
-                      <Icon className={cn("h-4 w-4 shrink-0 transition-transform group-hover:scale-110", isSelected ? "text-slate-950 stroke-[2.5]" : "text-slate-300 group-hover:text-white")} />
-                      <span 
-                        className={cn(
-                          "mt-1 font-bold text-center leading-none tracking-tight block w-full whitespace-nowrap overflow-visible",
-                          isSelected ? "text-slate-950 font-black" : "text-slate-200 group-hover:text-white"
-                        )}
-                        style={{
-                          fontSize: suite.shortLabel.length >= 9 ? '8px' : (suite.shortLabel.length >= 7 ? '8.5px' : '10px')
+              <div className="flex flex-col gap-1 p-1 bg-slate-950/80 rounded-xl border border-slate-800">
+                <div className="grid grid-cols-3 gap-1">
+                  {retailSuitesLine1.map((suite) => {
+                    const Icon = suite.icon;
+                    const isSelected = activeSuite === suite.key;
+                    return (
+                      <button
+                        key={suite.key}
+                        type="button"
+                        onClick={() => {
+                          setActiveSuite(suite.key);
+                          setSettingsOpen(false);
+                          setOpenGroups(prev => ({
+                            ...prev,
+                            [suite.key]: true,
+                            ...(suite.key === "business_management" ? {
+                              sales: true,
+                              catalog: true,
+                              purchases: true,
+                              accounting: true,
+                              reports: true,
+                            } : {})
+                          }));
                         }}
+                        className={cn(
+                          "flex flex-col items-center justify-center py-2 px-0.5 rounded-lg transition-all text-center group min-w-0 select-none",
+                          isSelected
+                            ? "bg-amber-500 text-slate-950 font-extrabold shadow-md ring-1 ring-amber-400"
+                            : "text-slate-200 hover:text-white hover:bg-slate-800/90"
+                        )}
+                        title={suite.label}
                       >
-                        {suite.shortLabel}
-                      </span>
-                    </button>
-                  );
-                })}
+                        <Icon className={cn("h-4 w-4 shrink-0 transition-transform group-hover:scale-110", isSelected ? "text-slate-950 stroke-[2.5]" : "text-slate-300 group-hover:text-white")} />
+                        <span
+                          className={cn(
+                            "mt-1 font-bold text-center leading-none tracking-tight block w-full whitespace-nowrap overflow-visible text-[10px]",
+                            isSelected ? "text-slate-950 font-black" : "text-slate-200 group-hover:text-white"
+                          )}
+                        >
+                          {suite.shortLabel}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="grid grid-cols-3 gap-1 pt-1 border-t border-slate-800/70">
+                  {retailSuitesLine2.map((suite) => {
+                    const Icon = suite.icon;
+                    const isSelected = activeSuite === suite.key;
+                    return (
+                      <button
+                        key={suite.key}
+                        type="button"
+                        onClick={() => {
+                          setActiveSuite(suite.key);
+                          if (suite.key === "settings") {
+                            setSettingsOpen(true);
+                            return;
+                          }
+                          setSettingsOpen(false);
+                          setOpenGroups(prev => ({
+                            ...prev,
+                            [suite.key]: true,
+                          }));
+                        }}
+                        className={cn(
+                          "flex flex-col items-center justify-center py-2 px-0.5 rounded-lg transition-all text-center group min-w-0 select-none",
+                          isSelected
+                            ? "bg-amber-500 text-slate-950 font-extrabold shadow-md ring-1 ring-amber-400"
+                            : "text-slate-200 hover:text-white hover:bg-slate-800/90"
+                        )}
+                        title={suite.label}
+                      >
+                        <Icon className={cn("h-4 w-4 shrink-0 transition-transform group-hover:scale-110", isSelected ? "text-slate-950 stroke-[2.5]" : "text-slate-300 group-hover:text-white")} />
+                        <span
+                          className={cn(
+                            "mt-1 font-bold text-center leading-none tracking-tight block w-full whitespace-nowrap overflow-visible text-[10px]",
+                            isSelected ? "text-slate-950 font-black" : "text-slate-200 group-hover:text-white"
+                          )}
+                        >
+                          {suite.shortLabel}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           ) : (

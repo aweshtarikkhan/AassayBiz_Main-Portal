@@ -445,7 +445,7 @@ export function CorporateBlueInvoiceTemplate({
         const hasBankDetails = showBank && !isBankDisabled && Boolean(bankName || bankAccNum || bankIfsc);
 
         const termsContent = showTerms ? (invoice?.terms_conditions || invoice?.terms || invoice?.default_terms || org?.default_terms)?.trim() : "";
-        const upiId = showBank ? (invoiceBank?.bank_upi_id || org?.upi_id) : "";
+        const upiId = showBank ? (invBank?.bank_upi_id || invBank?.upi_id || orgBank?.bank_upi_id || org?.upi_id) : "";
         const showQr = Boolean((showBank && upiId) || org?.qr_code_enabled);
 
         return (

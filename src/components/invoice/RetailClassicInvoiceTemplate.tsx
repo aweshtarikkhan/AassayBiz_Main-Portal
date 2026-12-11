@@ -1,4 +1,5 @@
 import React from "react";
+import { OrgSignatureVisual, resolveOrgLogoUrl } from "./OrgBrandingHelpers";
 import { numberToWords } from "@/lib/number-to-words";
 
 interface RetailClassicInvoiceTemplateProps {
@@ -207,6 +208,9 @@ export function RetailClassicInvoiceTemplate({
 
       {/* ── COMPANY NAME & ADDRESS ── */}
       <div className="text-center mb-2.5">
+        {resolveOrgLogoUrl(org) && (
+          <img src={resolveOrgLogoUrl(org)!} alt={org?.name || "Logo"} className="h-10 max-w-[120px] object-contain mx-auto mb-1" />
+        )}
         <h1
           className="text-xl font-extrabold uppercase tracking-wide"
           style={{ color: "#1e3a8a", fontFamily: "Georgia, 'Times New Roman', serif" }}
@@ -398,15 +402,11 @@ export function RetailClassicInvoiceTemplate({
             <span>₹ {grandTotal.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</span>
           </div>
 
-          <div className="pt-5 text-right space-y-5">
+          <div className="pt-4 text-right space-y-2">
             <div className="font-bold text-[10px]">For {org?.name || "YOUR COMPANY NAME"}</div>
-            {showSignature && org?.signature_url && (
-              <img
-                src={org.signature_url}
-                alt="Authorised Signatory"
-                className="h-8 object-contain ml-auto"
-              />
-            )}
+            <div className="min-h-[32px] flex items-end justify-end">
+              <OrgSignatureVisual org={org} showSignature={showSignature} maxHeight={34} fontSize={22} />
+            </div>
             <div className="text-[9.5px] text-slate-700 font-medium">Authorised Signatory</div>
           </div>
         </div>

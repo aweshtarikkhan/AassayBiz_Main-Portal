@@ -642,22 +642,29 @@ export default function InvoiceBuilderPage() {
   const isRetail = isRetailOrg(org);
   const showReferredByPref = (org as any)?.invoice_preferences?.show_referred_by !== false;
   const referredByLabel = (org as any)?.invoice_preferences?.referred_by_label || "Referred By";
-  const rawReferredByOpts = (org as any)?.invoice_preferences?.referred_by_options;
-  const referredByOptions: string[] = Array.isArray(rawReferredByOpts)
-    ? rawReferredByOpts
-    : (rawReferredByOpts ? String(rawReferredByOpts).split(',').map((s: string) => s.trim()).filter(Boolean) : []);
+  const parseReferredByOpts = (raw: any): string[] =>
+    Array.isArray(raw)
+      ? raw
+      : (raw ? String(raw).split(',').map((s: string) => s.trim()).filter(Boolean) : []);
+  const [referredByOptions, setReferredByOptions] = useState<string[]>(() =>
+    parseReferredByOpts((org as any)?.invoice_preferences?.referred_by_options)
+  );
+  useEffect(() => {
+    const opts = parseReferredByOpts((org as any)?.invoice_preferences?.referred_by_options);
+    setReferredByOptions(opts);
+  }, [(org as any)?.invoice_preferences?.referred_by_options]);
   const [addReferredBy, setAddReferredBy] = useState(false);
   const [selectedReferredByLabel, setSelectedReferredByLabel] = useState<string>(() => {
     if (referredByOptions.length > 0) return referredByOptions[0];
     if (referredByLabel && referredByLabel !== "Referred By") return referredByLabel;
-    return "Doctor Name";
+    return isRetail ? "Doctor Name" : "Prepared By";
   });
   const [referredByName, setReferredByName] = useState("");
 
   useEffect(() => {
-    if (referredByOptions.length > 0 && (!selectedReferredByLabel || selectedReferredByLabel === "Doctor Name")) {
+    if (referredByOptions.length > 0 && (!selectedReferredByLabel || selectedReferredByLabel === "Doctor Name" || selectedReferredByLabel === "Prepared By")) {
       setSelectedReferredByLabel(referredByOptions[0]);
-    } else if (referredByLabel && referredByLabel !== "Referred By" && (!selectedReferredByLabel || selectedReferredByLabel === "Doctor Name")) {
+    } else if (referredByLabel && referredByLabel !== "Referred By" && (!selectedReferredByLabel || selectedReferredByLabel === "Doctor Name" || selectedReferredByLabel === "Prepared By")) {
       setSelectedReferredByLabel(referredByLabel);
     }
   }, [referredByOptions, referredByLabel]);
@@ -877,6 +884,10 @@ export default function InvoiceBuilderPage() {
           if (effectivePrefs.pdf_show_notes !== undefined) setShowNotes(effectivePrefs.pdf_show_notes !== false);
           if (effectivePrefs.auto_round_off !== undefined) setAutoRoundOff(effectivePrefs.auto_round_off !== false);
           if (effectivePrefs.pdf_show_signature !== undefined) setShowSignature(effectivePrefs.pdf_show_signature !== false);
+          if (effectivePrefs.referred_by_options !== undefined) {
+            const freshOpts = parseReferredByOpts(effectivePrefs.referred_by_options);
+            setReferredByOptions(freshOpts);
+          }
         }
 
         if (isRetail) {
@@ -1645,7 +1656,7 @@ export default function InvoiceBuilderPage() {
         client_name: isRetail ? effectiveClientName : undefined,
         client_mobile: isRetail ? effectiveClientPhone : undefined,
         referred_by: addReferredBy && referredByName.trim() ? referredByName.trim() : undefined,
-        referred_by_label: addReferredBy && referredByName.trim() ? (selectedReferredByLabel || "Doctor Name").trim() : undefined,
+        referred_by_label: addReferredBy && referredByName.trim() ? (selectedReferredByLabel || (isRetail ? "Doctor Name" : "Prepared By")).trim() : undefined,
       },
       invoice_number: invoiceNumber,
       issue_date: issueDate,
@@ -2675,13 +2686,13 @@ export default function InvoiceBuilderPage() {
                           setSelectedReferredByLabel(
                             referredByOptions.length > 0
                               ? referredByOptions[0]
-                              : (referredByLabel !== "Referred By" ? referredByLabel : "Doctor Name")
+                              : (referredByLabel !== "Referred By" ? referredByLabel : (isRetail ? "Doctor Name" : "Prepared By"))
                           );
                         }
                       }}
                     />
                     <Label htmlFor="addReferredBy" className="text-xs font-semibold cursor-pointer select-none">
-                      Add {selectedReferredByLabel || "Doctor Name"}
+                      Add Custom Field ({selectedReferredByLabel || (isRetail ? "Doctor Name" : "Prepared By")})
                     </Label>
                   </div>
 
@@ -2698,26 +2709,39 @@ export default function InvoiceBuilderPage() {
                               <SelectValue placeholder="Select Option" />
                             </SelectTrigger>
                             <SelectContent className="z-50">
-                              {referredByOptions.length > 0 &&
+                              {referredByOptions.length > 0 ? (
                                 referredByOptions.map((opt, idx) => (
                                   <SelectItem key={idx} value={opt} className="text-xs">
                                     {opt}
                                   </SelectItem>
-                                ))}
-                              {!referredByOptions.includes("Doctor Name") && (
-                                <SelectItem value="Doctor Name" className="text-xs">
-                                  Doctor Name
-                                </SelectItem>
-                              )}
-                              {!referredByOptions.includes("Referred By") && (
-                                <SelectItem value="Referred By" className="text-xs">
-                                  Referred By
-                                </SelectItem>
-                              )}
-                              {!referredByOptions.includes("Consultant") && (
-                                <SelectItem value="Consultant" className="text-xs">
-                                  Consultant
-                                </SelectItem>
+                                ))
+                              ) : isRetail ? (
+                                <>
+                                  <SelectItem value="Doctor Name" className="text-xs">
+                                    Doctor Name
+                                  </SelectItem>
+                                  <SelectItem value="Referred By" className="text-xs">
+                                    Referred By
+                                  </SelectItem>
+                                  <SelectItem value="Consultant" className="text-xs">
+                                    Consultant
+                                  </SelectItem>
+                                </>
+                              ) : (
+                                <>
+                                  <SelectItem value="Prepared By" className="text-xs">
+                                    Prepared By
+                                  </SelectItem>
+                                  <SelectItem value="Referred By" className="text-xs">
+                                    Referred By
+                                  </SelectItem>
+                                  <SelectItem value="Sales Person" className="text-xs">
+                                    Sales Person
+                                  </SelectItem>
+                                  <SelectItem value="Approved By" className="text-xs">
+                                    Approved By
+                                  </SelectItem>
+                                </>
                               )}
                             </SelectContent>
                           </Select>
@@ -2725,10 +2749,14 @@ export default function InvoiceBuilderPage() {
 
                         <div className="space-y-1">
                           <Label className="text-[11px] font-semibold text-muted-foreground">
-                            Enter {selectedReferredByLabel || "Doctor Name"}
+                            Enter {selectedReferredByLabel || (isRetail ? "Doctor Name" : "Prepared By")}
                           </Label>
                           <Input
-                            placeholder={`Write ${selectedReferredByLabel || "Doctor Name"}... (e.g. Dr. Rajesh Sharma)`}
+                            placeholder={
+                              isRetail
+                                ? `Write ${selectedReferredByLabel || "Doctor Name"}... (e.g. Dr. Rajesh Sharma)`
+                                : `Write ${selectedReferredByLabel || "Prepared By"}... (e.g. Rahul Verma)`
+                            }
                             value={referredByName}
                             onChange={(e) => setReferredByName(e.target.value)}
                             className="h-9 text-xs bg-background"
@@ -2738,7 +2766,7 @@ export default function InvoiceBuilderPage() {
                       <p className="text-[10.5px] text-muted-foreground">
                         Prints on invoice PDF as:{" "}
                         <span className="font-semibold text-slate-800 dark:text-slate-200">
-                          {selectedReferredByLabel || "Doctor Name"} : {referredByName.trim() || "(Enter name above)"}
+                          {selectedReferredByLabel || (isRetail ? "Doctor Name" : "Prepared By")} : {referredByName.trim() || "(Enter name above)"}
                         </span>
                       </p>
                     </div>

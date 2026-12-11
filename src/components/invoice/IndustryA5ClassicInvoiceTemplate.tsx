@@ -1,4 +1,5 @@
 import React from "react";
+import { OrgSignatureVisual } from "./OrgBrandingHelpers";
 import { Phone, MapPin, Globe } from "lucide-react";
 import { computeDocumentTotals } from "@/lib/invoiceCalculations";
 
@@ -433,11 +434,11 @@ export function IndustryA5ClassicInvoiceTemplate({
           </div>
           {showSignature && (
             <div className="my-1">
-              <div className="font-serif italic text-base font-bold text-slate-800">
-                Signature
+              <div className="min-h-[30px] flex items-end justify-center mb-0.5">
+                <OrgSignatureVisual org={org} showSignature={showSignature} maxHeight={32} fontSize={20} />
               </div>
-              <div className="w-24 mx-auto border-t border-black pt-0.5 text-[8.5px] font-bold uppercase text-black">
-                Manager Name
+              <div className="w-28 mx-auto border-t border-black pt-0.5 text-[8.5px] font-bold uppercase text-black">
+                Authorised Signatory
               </div>
             </div>
           )}

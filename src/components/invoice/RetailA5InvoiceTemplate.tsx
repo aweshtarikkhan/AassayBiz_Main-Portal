@@ -1,4 +1,5 @@
 import React from "react";
+import { OrgSignatureVisual } from "./OrgBrandingHelpers";
 import { resolveLineTaxRate, computeDocumentTotals } from "@/lib/invoiceCalculations";
 import { Phone, Mail, MapPin } from "lucide-react";
 import { isRetailOrg } from "@/lib/business-category";
@@ -305,7 +306,9 @@ export function RetailA5InvoiceTemplate({
         </div>
         {showSignature && (
           <div className="text-center w-40">
-            <div className="border-b border-slate-400 mb-1 h-8"></div>
+            <div className="border-b border-slate-400 mb-1 min-h-[32px] flex items-end justify-center pb-0.5">
+              <OrgSignatureVisual org={org} showSignature={showSignature} maxHeight={32} fontSize={22} />
+            </div>
             <span className="text-[9.5px] font-bold text-slate-600">Authorized Signature</span>
           </div>
         )}
