@@ -66,7 +66,7 @@ export const AIChatWidget = () => {
       try {
         const genAI = new GoogleGenerativeAI(apiKey);
         const model = genAI.getGenerativeModel({
-          model: "gemini-2.5-flash",
+          model: "gemini-3.5-flash-lite",
           systemInstruction: dynamicSystemInstruction,
         });
         const session = model.startChat({
@@ -137,13 +137,13 @@ export const AIChatWidget = () => {
         const genAI = new GoogleGenerativeAI(apiKey);
         try {
           const model = genAI.getGenerativeModel({
-            model: "gemini-2.5-flash",
+            model: "gemini-3.5-flash-lite",
             systemInstruction: dynamicSystemInstruction,
           });
           const result = await model.generateContent(userMessage);
           replyText = result.response.text();
         } catch (mErr) {
-          console.warn("gemini-2.5-flash direct failed, trying gemini-flash-latest:", mErr);
+          console.warn("gemini-3.5-flash-lite direct failed, trying gemini-flash-latest:", mErr);
           const modelFallback = genAI.getGenerativeModel({
             model: "gemini-flash-latest",
             systemInstruction: dynamicSystemInstruction,

@@ -240,6 +240,52 @@ serve(async (req) => {
       );
     }
 
+    // ==========================================
+    // ACTION: LIST CAPTURED PAYMENTS (PLATFORM ADMIN RECONCILIATION)
+    // ==========================================
+    if (action === "list_captured_payments") {
+      // Always use live Razorpay credentials for Platform Admin invoice reconciliation (never test-mode env keys)
+      let liveKeyId = keyId && !keyId.startsWith("rzp_test_") ? keyId : "rzp_live_TnlfuqkSig5UQO";
+      let liveKeySecret = keyId && !keyId.startsWith("rzp_test_") ? keySecret : "LQZdJbUSZBhgdLaki9U9tpoz";
+      const authHeader = "Basic " + btoa(`${liveKeyId}:${liveKeySecret}`);
+      const [payRes, ordRes] = await Promise.all([
+        fetch("https://api.razorpay.com/v1/payments?count=100", {
+          headers: { Authorization: authHeader },
+        }),
+        fetch("https://api.razorpay.com/v1/orders?count=100", {
+          headers: { Authorization: authHeader },
+        }),
+      ]);
+
+      const payData = payRes.ok ? await payRes.json() : { items: [] };
+      const ordData = ordRes.ok ? await ordRes.json() : { items: [] };
+
+      const orderNotesMap: Record<string, any> = {};
+      for (const o of ordData.items || []) {
+        if (o?.id) orderNotesMap[o.id] = o.notes || {};
+      }
+
+      const captured = (payData.items || [])
+        .filter((p: any) => p?.status === "captured")
+        .map((p: any) => ({
+          id: p.id,
+          order_id: p.order_id,
+          amount_inr: +(Number(p.amount || 0) / 100).toFixed(2),
+          email: p.email && p.email !== "void@razorpay.com" ? p.email : null,
+          contact: p.contact || null,
+          created_at: p.created_at ? new Date(p.created_at * 1000).toISOString() : null,
+          notes: {
+            ...(orderNotesMap[p.order_id] || {}),
+            ...(p.notes && typeof p.notes === "object" && !Array.isArray(p.notes) ? p.notes : {}),
+          },
+        }));
+
+      return new Response(
+        JSON.stringify({ success: true, payments: captured }),
+        { headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
     throw new Error(`Unsupported action: ${action}`);
   } catch (err: any) {
     console.error("Edge function error:", err);

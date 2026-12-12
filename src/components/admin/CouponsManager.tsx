@@ -73,6 +73,7 @@ export function CouponsManager() {
       discount_type: newCoupon.discount_type,
       discount_value: calculatedValue,
       max_uses: newCoupon.max_uses ? parseInt(newCoupon.max_uses) : null,
+      used_count: 0,
       applicable_plans: ["all"],
       applicable_cycles: [newCoupon.applicable_cycle || "all"],
       is_active: true
@@ -343,12 +344,12 @@ export function CouponsManager() {
                         })()}
                       </td>
                       <td className="py-3 px-4 text-slate-600 font-medium text-xs">
-                        <span className="font-bold text-slate-900">{coupon.used_count}</span>
+                        <span className="font-bold text-slate-900">{coupon.used_count ?? 0}</span>
                         {" / "}
                         <span>{coupon.max_uses ? coupon.max_uses : "∞"}</span>
                       </td>
                       <td className="py-3 px-4">
-                        {coupon.max_uses && coupon.used_count >= coupon.max_uses ? (
+                        {coupon.max_uses && (coupon.used_count ?? 0) >= coupon.max_uses ? (
                           <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-full border border-amber-200">
                             Exhausted
                           </span>

@@ -52,14 +52,18 @@ import {
   PenLine,
   Trash2,
   FileSpreadsheet,
+  Wallet,
 } from "lucide-react";
 import { PayrollSignatureDialog } from "./PayrollSignatureDialog";
 import {
   SalaryStructure,
+  AdvancePaymentEntry,
   EmployeeCalculatedSalary,
   calculateEmployeeSalaryForPeriod,
   generateStandardIndianSalaryStructure,
   parseEmployeeSalaryStructure,
+  getTotalAdvanceAmount,
+  getMonthlyAdvanceDeduction,
   WagerCalculatedSalary,
   WagerDayRecord,
   calculateWagerSalaryForPeriod,
@@ -286,6 +290,21 @@ export function SalariesTab() {
     deductions: 0,
     notes: "",
   });
+  const [wagerAdvEntries, setWagerAdvEntries] = useState<AdvancePaymentEntry[]>([]);
+  const [wagerNewAdvAmount, setWagerNewAdvAmount] = useState("");
+  const [wagerNewAdvDate, setWagerNewAdvDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [wagerNewAdvNote, setWagerNewAdvNote] = useState("");
+
+  // Dedicated Advance Payment Modal (Multi-Entry + Monthly Divide / Full)
+  const [advanceModalOpen, setAdvanceModalOpen] = useState(false);
+  const [advanceModalEmp, setAdvanceModalEmp] = useState<any | null>(null);
+  const [advanceEntries, setAdvanceEntries] = useState<AdvancePaymentEntry[]>([]);
+  const [advanceMode, setAdvanceMode] = useState<"full_this_month" | "monthly_divide">("full_this_month");
+  const [advanceDivideMonths, setAdvanceDivideMonths] = useState<number>(2);
+  const [newAdvAmount, setNewAdvAmount] = useState("");
+  const [newAdvDate, setNewAdvDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [newAdvNote, setNewAdvNote] = useState("");
+  const [savingAdvance, setSavingAdvance] = useState(false);
 
   // Wager Slip View Modal
   const [selectedWagerSlip, setSelectedWagerSlip] = useState<WagerCalculatedSalary | null>(null);
@@ -927,6 +946,12 @@ export function SalariesTab() {
   // Open Wager Adjust Dialog
   const openWagerAdjustDialog = (w: WagerCalculatedSalary) => {
     const cur = wagerOverrides[w.employee_id] || {};
+    const empRow = employees.find((e) => e.id === w.employee_id);
+    const struct = empRow?.salary_structure && typeof empRow.salary_structure === "object" ? empRow.salary_structure : {};
+    const existingEntries: AdvancePaymentEntry[] = Array.isArray(struct.advance_entries) ? struct.advance_entries : [];
+    setWagerAdvEntries(existingEntries);
+    setWagerNewAdvAmount("");
+    setWagerNewAdvNote("");
     setWagerAdjustForm({
       rate: cur.rate !== undefined ? cur.rate : w.rate,
       overtime_rate: cur.overtime_rate !== undefined ? cur.overtime_rate : w.overtime_rate,
@@ -938,20 +963,136 @@ export function SalariesTab() {
     setWagerAdjustModalOpen(true);
   };
 
-  const saveWagerAdjust = () => {
+  const saveWagerAdjust = async () => {
     if (!wagerAdjustEmp) return;
+    const rateNum = Number(wagerAdjustForm.rate) || 0;
+    const otRateNum = Number(wagerAdjustForm.overtime_rate) || 0;
+
+    const empRow = employees.find((e) => e.id === wagerAdjustEmp.employee_id);
+    const existingStruct = empRow?.salary_structure && typeof empRow.salary_structure === "object" ? empRow.salary_structure : {};
+    const updatedStruct = {
+      ...existingStruct,
+      ...(wagerAdjustEmp.wage_type === "daily" ? { daily_rate: rateNum } : { hourly_rate: rateNum }),
+      overtime_rate_per_hour: otRateNum,
+      advance_entries: wagerAdvEntries,
+    };
+
+    const dedAmount =
+      wagerAdvEntries.length > 0
+        ? getMonthlyAdvanceDeduction(updatedStruct)
+        : Number(wagerAdjustForm.deductions) || 0;
+
     setWagerOverrides({
       ...wagerOverrides,
       [wagerAdjustEmp.employee_id]: {
-        rate: Number(wagerAdjustForm.rate) || 0,
-        overtime_rate: Number(wagerAdjustForm.overtime_rate) || 0,
+        rate: rateNum,
+        overtime_rate: otRateNum,
         bonus: Number(wagerAdjustForm.bonus) || 0,
-        deductions: Number(wagerAdjustForm.deductions) || 0,
+        deductions: dedAmount,
         notes: wagerAdjustForm.notes || "",
       },
     });
+
+    // Persist rate, overtime_rate_per_hour & advance_entries to Supabase so Salary Structure & Attendance stay 2-way synced
+    try {
+      const updatePayload: any = {
+        salary_structure: updatedStruct,
+        ...(wagerAdjustEmp.wage_type === "daily"
+          ? { daily_rate: rateNum, monthly_salary: +(rateNum * 26).toFixed(2) }
+          : { hourly_rate: rateNum, monthly_salary: +(rateNum * 208).toFixed(2) }),
+      };
+      await (supabase as any).from("employees").update(updatePayload).eq("id", wagerAdjustEmp.employee_id);
+      setEmployees((prev) =>
+        prev.map((e) => (e.id === wagerAdjustEmp.employee_id ? { ...e, ...updatePayload } : e))
+      );
+    } catch (err) {
+      console.warn("Could not persist wager adjust to DB:", err);
+    }
+
     setWagerAdjustModalOpen(false);
-    toast({ title: "Wager Rate & Adjustments Updated", description: `Recalculated payout for ${wagerAdjustEmp.employee_name}` });
+    toast({ title: "Wager Rate & Adjustments Updated", description: `Synced & recalculated payout for ${wagerAdjustEmp.employee_name}` });
+  };
+
+  // Dedicated Advance Payment Modal (opens directly from Attendance / Wager table)
+  const openAdvanceModal = (empId: string) => {
+    const empRow = employees.find((e) => e.id === empId);
+    if (!empRow) return;
+    const struct = empRow.salary_structure && typeof empRow.salary_structure === "object" ? empRow.salary_structure : {};
+    setAdvanceModalEmp(empRow);
+    setAdvanceEntries(Array.isArray(struct.advance_entries) ? struct.advance_entries : []);
+    setAdvanceMode(struct.advance_deduction_mode === "monthly_divide" ? "monthly_divide" : "full_this_month");
+    setAdvanceDivideMonths(Math.max(1, Number(struct.advance_divide_months) || 2));
+    setNewAdvAmount("");
+    setNewAdvDate(new Date().toISOString().slice(0, 10));
+    setNewAdvNote("");
+    setAdvanceModalOpen(true);
+  };
+
+  const handleAddAdvanceEntryModal = () => {
+    const amt = Number(newAdvAmount);
+    if (!amt || amt <= 0) {
+      toast({ title: "Enter valid advance amount", variant: "destructive" });
+      return;
+    }
+    setAdvanceEntries((prev) => [
+      ...prev,
+      {
+        id: `adv_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        amount: amt,
+        date: newAdvDate || new Date().toISOString().slice(0, 10),
+        note: newAdvNote.trim() || undefined,
+      },
+    ]);
+    setNewAdvAmount("");
+    setNewAdvNote("");
+  };
+
+  const saveAdvanceModal = async () => {
+    if (!advanceModalEmp?.id) return;
+    setSavingAdvance(true);
+    try {
+      const existingStruct =
+        advanceModalEmp.salary_structure && typeof advanceModalEmp.salary_structure === "object"
+          ? advanceModalEmp.salary_structure
+          : {};
+      const updatedStruct = {
+        ...existingStruct,
+        advance_entries: advanceEntries,
+        advance_deduction_mode: advanceMode,
+        advance_divide_months: advanceMode === "monthly_divide" ? Math.max(1, Number(advanceDivideMonths) || 2) : 1,
+      };
+      const { error } = await (supabase as any)
+        .from("employees")
+        .update({ salary_structure: updatedStruct })
+        .eq("id", advanceModalEmp.id);
+      if (error) throw error;
+
+      setEmployees((prev) =>
+        prev.map((e) => (e.id === advanceModalEmp.id ? { ...e, salary_structure: updatedStruct } : e))
+      );
+
+      // Clear any temporary override deduction so the newly saved advance_entries & rule apply cleanly
+      if (wagerOverrides[advanceModalEmp.id]) {
+        setWagerOverrides((prev) => {
+          const copy = { ...prev };
+          if (copy[advanceModalEmp.id]) {
+            const { deductions: _d, ...rest } = copy[advanceModalEmp.id];
+            copy[advanceModalEmp.id] = rest;
+          }
+          return copy;
+        });
+      }
+
+      toast({
+        title: "Advance Payment Saved",
+        description: `Updated advance entries & deduction rule for ${advanceModalEmp.name}.`,
+      });
+      setAdvanceModalOpen(false);
+    } catch (err: any) {
+      toast({ title: "Failed to save advance", description: err.message, variant: "destructive" });
+    } finally {
+      setSavingAdvance(false);
+    }
   };
 
   // Save Single Day Punch from Modal
@@ -1783,13 +1924,20 @@ export function SalariesTab() {
                             </TableCell>
 
                             <TableCell className="text-right whitespace-nowrap">
-                              {w.advances_deductions > 0 ? (
-                                <span className="text-red-600 font-bold">
-                                  -{formatCurrency(w.advances_deductions, currency)}
-                                </span>
-                              ) : (
-                                <span className="text-xs text-muted-foreground">-</span>
-                              )}
+                              <button
+                                type="button"
+                                onClick={() => openAdvanceModal(w.employee_id)}
+                                className="inline-flex items-center gap-1 hover:underline cursor-pointer"
+                                title="Click to add / manage advance payments"
+                              >
+                                {w.advances_deductions > 0 ? (
+                                  <span className="text-red-600 font-bold">
+                                    -{formatCurrency(w.advances_deductions, currency)}
+                                  </span>
+                                ) : (
+                                  <span className="text-xs text-muted-foreground">-</span>
+                                )}
+                              </button>
                             </TableCell>
 
                             <TableCell className="text-right whitespace-nowrap">
@@ -1800,6 +1948,17 @@ export function SalariesTab() {
 
                             <TableCell className="text-right whitespace-nowrap">
                               <div className="flex items-center justify-end gap-1.5">
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  className="h-7 text-xs px-2 gap-1 bg-rose-50 hover:bg-rose-100 border-rose-300 text-rose-900"
+                                  onClick={() => openAdvanceModal(w.employee_id)}
+                                  title="Add or Manage Advance Payments"
+                                >
+                                  <Wallet className="w-3 h-3 text-rose-600" />
+                                  Advance Payment
+                                </Button>
+
                                 <Button
                                   size="sm"
                                   variant="outline"
@@ -2235,7 +2394,16 @@ export function SalariesTab() {
           onOpenChange={setStructureModalOpen}
           employee={selectedEmpForStructure}
           currency={currency}
-          onSaved={loadData}
+          onSaved={() => {
+            if (selectedEmpForStructure?.id) {
+              setWagerOverrides((prev) => {
+                const copy = { ...prev };
+                delete copy[selectedEmpForStructure.id];
+                return copy;
+              });
+            }
+            loadData();
+          }}
         />
       )}
 
@@ -2546,16 +2714,79 @@ export function SalariesTab() {
                 />
               </div>
 
-              <div className="space-y-1">
-                <Label className="text-xs font-semibold">Advance Paid / Penalty Deduction (₹)</Label>
-                <Input
-                  type="number"
-                  value={wagerAdjustForm.deductions || ""}
-                  onChange={(e) => setWagerAdjustForm({ ...wagerAdjustForm, deductions: Number(e.target.value) })}
-                  placeholder="0"
-                  className="h-8 text-xs font-bold text-red-600"
-                />
-                <p className="text-[11px] text-muted-foreground">Will be deducted from final net wage payout.</p>
+              <div className="space-y-2 p-2.5 rounded-lg border border-rose-200 bg-rose-50/40">
+                <div className="flex items-center justify-between">
+                  <Label className="text-xs font-semibold text-rose-900">Advance Payment Entries (Multiple)</Label>
+                  <span className="text-xs font-bold text-rose-700">
+                    Total: {formatCurrency(wagerAdvEntries.reduce((s, e) => s + (Number(e.amount) || 0), 0), currency)}
+                  </span>
+                </div>
+                {wagerAdvEntries.length > 0 && (
+                  <div className="space-y-1 max-h-28 overflow-y-auto">
+                    {wagerAdvEntries.map((entry, idx) => (
+                      <div key={entry.id || idx} className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-white border text-[11px]">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="text-muted-foreground font-mono">{entry.date}</span>
+                          <span className="font-bold text-rose-700">{formatCurrency(entry.amount, currency)}</span>
+                          {entry.note && <span className="text-muted-foreground truncate">• {entry.note}</span>}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setWagerAdvEntries((prev) => prev.filter((x) => x.id !== entry.id))}
+                          className="text-slate-400 hover:text-red-600 cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <div className="grid grid-cols-12 gap-1.5">
+                  <Input
+                    type="number"
+                    placeholder="₹ Amt"
+                    className="col-span-3 h-7 text-xs bg-white"
+                    value={wagerNewAdvAmount}
+                    onChange={(e) => setWagerNewAdvAmount(e.target.value)}
+                  />
+                  <Input
+                    type="date"
+                    className="col-span-4 h-7 text-[11px] bg-white"
+                    value={wagerNewAdvDate}
+                    onChange={(e) => setWagerNewAdvDate(e.target.value)}
+                  />
+                  <Input
+                    placeholder="Note"
+                    className="col-span-3 h-7 text-xs bg-white"
+                    value={wagerNewAdvNote}
+                    onChange={(e) => setWagerNewAdvNote(e.target.value)}
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="col-span-2 h-7 text-[11px] px-1 bg-rose-600 hover:bg-rose-700 text-white"
+                    onClick={() => {
+                      const amt = Number(wagerNewAdvAmount);
+                      if (!amt || amt <= 0) return;
+                      setWagerAdvEntries((prev) => [
+                        ...prev,
+                        {
+                          id: `adv_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                          amount: amt,
+                          date: wagerNewAdvDate || new Date().toISOString().slice(0, 10),
+                          note: wagerNewAdvNote.trim() || undefined,
+                        },
+                      ]);
+                      setWagerNewAdvAmount("");
+                      setWagerNewAdvNote("");
+                    }}
+                  >
+                    + Add
+                  </Button>
+                </div>
+                <p className="text-[10px] text-muted-foreground">
+                  Deduction schedule (Full this month vs Monthly divide) can be configured in Salary Structure or Advance Payment.
+                </p>
               </div>
 
               <div className="space-y-1">
@@ -2574,6 +2805,185 @@ export function SalariesTab() {
               </Button>
               <Button size="sm" onClick={saveWagerAdjust} className="bg-amber-600 hover:bg-amber-700 text-white font-semibold">
                 Apply Wager Changes
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
+
+      {/* Dedicated Advance Payment Modal (Multi-Entry + Full / Monthly Divide) */}
+      {advanceModalOpen && advanceModalEmp && (
+        <Dialog open={advanceModalOpen} onOpenChange={setAdvanceModalOpen}>
+          <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2">
+                <Wallet className="w-5 h-5 text-rose-600" />
+                Advance Payment: {advanceModalEmp.name}
+              </DialogTitle>
+              <CardDescription>
+                Add multiple advance payment entries and choose whether to deduct full in this month or divide monthly.
+              </CardDescription>
+            </DialogHeader>
+
+            <div className="space-y-4 py-2">
+              {/* Total Summary & Deduction Mode */}
+              <div className="p-3 rounded-xl bg-rose-50/70 border border-rose-200 flex items-center justify-between">
+                <div>
+                  <div className="text-[11px] font-semibold text-rose-800 uppercase">Total Advance</div>
+                  <div className="text-xl font-black text-rose-700">
+                    {formatCurrency(advanceEntries.reduce((s, e) => s + (Number(e.amount) || 0), 0), currency)}
+                  </div>
+                </div>
+                <div className="text-right">
+                  <div className="text-[11px] font-semibold text-slate-600 uppercase">This Month Deduction</div>
+                  <div className="text-base font-bold text-slate-900">
+                    {formatCurrency(
+                      getMonthlyAdvanceDeduction({
+                        advance_entries: advanceEntries,
+                        advance_deduction_mode: advanceMode,
+                        advance_divide_months: advanceDivideMonths,
+                      }),
+                      currency
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Deduction Mode */}
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setAdvanceMode("full_this_month")}
+                  className={`p-2.5 rounded-lg border text-left transition-all cursor-pointer ${
+                    advanceMode === "full_this_month"
+                      ? "border-blue-600 bg-blue-50 ring-1 ring-blue-600"
+                      : "border-slate-200 bg-white hover:border-slate-300"
+                  }`}
+                >
+                  <div className="text-xs font-bold">Deduct Full in This Month</div>
+                  <div className="text-[10px] text-muted-foreground">100% cut in current month</div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAdvanceMode("monthly_divide")}
+                  className={`p-2.5 rounded-lg border text-left transition-all cursor-pointer ${
+                    advanceMode === "monthly_divide"
+                      ? "border-blue-600 bg-blue-50 ring-1 ring-blue-600"
+                      : "border-slate-200 bg-white hover:border-slate-300"
+                  }`}
+                >
+                  <div className="text-xs font-bold">Divide Monthly</div>
+                  <div className="text-[10px] text-muted-foreground">Split across installments</div>
+                </button>
+              </div>
+
+              {advanceMode === "monthly_divide" && (
+                <div className="flex items-center gap-3 p-2.5 rounded-lg bg-blue-50/50 border border-blue-200">
+                  <Label className="text-xs font-semibold">Months to Divide:</Label>
+                  <Input
+                    type="number"
+                    min={1}
+                    max={60}
+                    className="h-8 w-20 text-xs font-bold bg-white"
+                    value={advanceDivideMonths}
+                    onChange={(e) => setAdvanceDivideMonths(Math.max(1, Number(e.target.value) || 1))}
+                  />
+                  <span className="text-xs text-blue-700 font-semibold">
+                    {formatCurrency(
+                      getMonthlyAdvanceDeduction({
+                        advance_entries: advanceEntries,
+                        advance_deduction_mode: advanceMode,
+                        advance_divide_months: advanceDivideMonths,
+                      }),
+                      currency
+                    )}{" "}
+                    / month
+                  </span>
+                </div>
+              )}
+
+              {/* Advance Entries List */}
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold">Advance Entries ({advanceEntries.length})</Label>
+                {advanceEntries.length === 0 ? (
+                  <div className="text-xs text-muted-foreground py-3 text-center border rounded-lg border-dashed">
+                    No advance entries added yet. Add an entry below.
+                  </div>
+                ) : (
+                  <div className="space-y-1.5 max-h-44 overflow-y-auto">
+                    {advanceEntries.map((entry, idx) => (
+                      <div key={entry.id || idx} className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-50 border text-xs">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="font-mono text-[11px] text-muted-foreground shrink-0">{entry.date}</span>
+                          <span className="font-bold text-rose-700 shrink-0">{formatCurrency(entry.amount, currency)}</span>
+                          {entry.note && <span className="text-muted-foreground truncate">• {entry.note}</span>}
+                        </div>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          className="h-6 w-6 text-slate-400 hover:text-red-600 shrink-0"
+                          onClick={() => setAdvanceEntries((prev) => prev.filter((x) => x.id !== entry.id))}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </Button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Add New Entry Form */}
+              <div className="grid grid-cols-12 gap-2 pt-1 border-t">
+                <div className="col-span-3">
+                  <Input
+                    type="number"
+                    placeholder="Amount ₹"
+                    className="h-8 text-xs"
+                    value={newAdvAmount}
+                    onChange={(e) => setNewAdvAmount(e.target.value)}
+                  />
+                </div>
+                <div className="col-span-4">
+                  <Input
+                    type="date"
+                    className="h-8 text-xs"
+                    value={newAdvDate}
+                    onChange={(e) => setNewAdvDate(e.target.value)}
+                  />
+                </div>
+                <div className="col-span-3">
+                  <Input
+                    placeholder="Note"
+                    className="h-8 text-xs"
+                    value={newAdvNote}
+                    onChange={(e) => setNewAdvNote(e.target.value)}
+                  />
+                </div>
+                <div className="col-span-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={handleAddAdvanceEntryModal}
+                    className="h-8 w-full text-xs bg-rose-600 hover:bg-rose-700 text-white font-semibold"
+                  >
+                    + Add
+                  </Button>
+                </div>
+              </div>
+            </div>
+
+            <DialogFooter>
+              <Button variant="outline" size="sm" onClick={() => setAdvanceModalOpen(false)}>
+                Cancel
+              </Button>
+              <Button
+                size="sm"
+                onClick={saveAdvanceModal}
+                disabled={savingAdvance}
+                className="bg-rose-600 hover:bg-rose-700 text-white font-semibold"
+              >
+                {savingAdvance ? "Saving..." : "Save Advance Payment"}
               </Button>
             </DialogFooter>
           </DialogContent>

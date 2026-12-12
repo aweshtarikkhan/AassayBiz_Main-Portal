@@ -13,11 +13,14 @@ import { useToast } from "@/hooks/use-toast";
 import { formatCurrency } from "@/lib/currency";
 import {
   SalaryStructure,
+  AdvancePaymentEntry,
   DEFAULT_SALARY_STRUCTURE,
   generateStandardIndianSalaryStructure,
-  parseEmployeeSalaryStructure
+  parseEmployeeSalaryStructure,
+  getTotalAdvanceAmount,
+  getMonthlyAdvanceDeduction,
 } from "@/lib/salary-calculator";
-import { Calculator, Sparkles, CheckCircle2, IndianRupee, ShieldCheck, Wallet, Clock, PenLine, Trash2 } from "lucide-react";
+import { Calculator, Sparkles, CheckCircle2, IndianRupee, ShieldCheck, Wallet, Clock, PenLine, Trash2, Plus } from "lucide-react";
 import { PayrollSignatureDialog } from "./PayrollSignatureDialog";
 
 interface SalaryStructureDialogProps {
@@ -41,6 +44,9 @@ export function SalaryStructureDialog({
   const [form, setForm] = useState<SalaryStructure>(DEFAULT_SALARY_STRUCTURE);
   const [wagerRate, setWagerRate] = useState<number>(0);
   const [includeHolidaysInPay, setIncludeHolidaysInPay] = useState<boolean>(false);
+  const [newAdvAmount, setNewAdvAmount] = useState<string>("");
+  const [newAdvDate, setNewAdvDate] = useState<string>(() => new Date().toISOString().slice(0, 10));
+  const [newAdvNote, setNewAdvNote] = useState<string>("");
   const isWager = employee?.wage_type === "daily" || employee?.wage_type === "hourly";
   const isDailyWager = employee?.wage_type === "daily";
 
@@ -157,9 +163,38 @@ export function SalaryStructureDialog({
   const estTds = isWager ? 0 : Number(form.tds_amount || 0);
   const estLoan = isWager ? 0 : Number(form.loan_emi || 0);
   const estOtherDed = isWager ? 0 : Number(form.other_deductions || 0);
+  const totalAdvanceAmount = getTotalAdvanceAmount(form);
+  const estAdvanceDed = getMonthlyAdvanceDeduction(form);
 
-  const totalDeductions = +(estPf + estEsic + estPt + estTds + estLoan + estOtherDed).toFixed(2);
+  const totalDeductions = +(estPf + estEsic + estPt + estTds + estLoan + estOtherDed + estAdvanceDed).toFixed(2);
   const netTakeHome = Math.max(0, +(totalEarnings - totalDeductions).toFixed(2));
+
+  const handleAddAdvanceEntry = () => {
+    const amt = Number(newAdvAmount);
+    if (!amt || amt <= 0) {
+      toast({ title: "Enter valid advance amount", variant: "destructive" });
+      return;
+    }
+    const entry: AdvancePaymentEntry = {
+      id: `adv_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      amount: amt,
+      date: newAdvDate || new Date().toISOString().slice(0, 10),
+      note: newAdvNote.trim() || undefined,
+    };
+    setForm((prev) => ({
+      ...prev,
+      advance_entries: [...(Array.isArray(prev.advance_entries) ? prev.advance_entries : []), entry],
+    }));
+    setNewAdvAmount("");
+    setNewAdvNote("");
+  };
+
+  const handleRemoveAdvanceEntry = (entryId: string) => {
+    setForm((prev) => ({
+      ...prev,
+      advance_entries: (Array.isArray(prev.advance_entries) ? prev.advance_entries : []).filter((e) => e.id !== entryId),
+    }));
+  };
 
   const handleSave = async () => {
     if (!employee?.id) return;
@@ -181,6 +216,9 @@ export function SalaryStructureDialog({
             tds_amount: 0,
             loan_emi: 0,
             other_deductions: 0,
+            advance_entries: Array.isArray(form.advance_entries) ? form.advance_entries : [],
+            advance_deduction_mode: form.advance_deduction_mode || "full_this_month",
+            advance_divide_months: Math.max(1, Number(form.advance_divide_months) || 2),
           }
         : form;
 
@@ -889,6 +927,148 @@ export function SalaryStructureDialog({
 
                 </div>
                 )}
+
+                {/* Advance Payment & Deduction Schedule (Available for Both Regular & Daily/Hourly Wagers) */}
+                <div className="p-4 rounded-xl border border-rose-200/80 dark:border-rose-900/50 bg-rose-50/30 dark:bg-rose-950/10 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-sm font-bold text-foreground flex items-center gap-2">
+                        <Wallet className="w-4 h-4 text-rose-600" />
+                        Advance Payment &amp; Deduction Rule
+                      </h4>
+                      <p className="text-xs text-muted-foreground">
+                        Add multiple advance entries and choose whether to deduct full in this month or divide monthly.
+                      </p>
+                    </div>
+                    <Badge variant="outline" className="bg-white dark:bg-slate-900 border-rose-300 text-rose-700 font-bold text-xs w-fit">
+                      Total Advance: {formatCurrency(totalAdvanceAmount, currency)}
+                    </Badge>
+                  </div>
+
+                  {/* Deduction Mode Toggle: Full in This Month vs Divide Monthly */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => handleFieldChange("advance_deduction_mode", "full_this_month")}
+                      className={`p-3 rounded-lg border text-left transition-all cursor-pointer ${
+                        (form.advance_deduction_mode || "full_this_month") === "full_this_month"
+                          ? "border-blue-600 bg-blue-50/80 dark:bg-blue-950/40 ring-1 ring-blue-600"
+                          : "border-slate-200 bg-white dark:bg-slate-900 hover:border-slate-300"
+                      }`}
+                    >
+                      <div className="text-xs font-bold text-foreground">Deduct Full in This Month</div>
+                      <div className="text-[11px] text-muted-foreground mt-0.5">
+                        100% ({formatCurrency(totalAdvanceAmount, currency)}) deducted in current month
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleFieldChange("advance_deduction_mode", "monthly_divide");
+                        if (!form.advance_divide_months || form.advance_divide_months < 2) {
+                          handleFieldChange("advance_divide_months", 2);
+                        }
+                      }}
+                      className={`p-3 rounded-lg border text-left transition-all cursor-pointer ${
+                        form.advance_deduction_mode === "monthly_divide"
+                          ? "border-blue-600 bg-blue-50/80 dark:bg-blue-950/40 ring-1 ring-blue-600"
+                          : "border-slate-200 bg-white dark:bg-slate-900 hover:border-slate-300"
+                      }`}
+                    >
+                      <div className="text-xs font-bold text-foreground">Divide Monthly (Installments)</div>
+                      <div className="text-[11px] text-muted-foreground mt-0.5">
+                        Split across months ({formatCurrency(estAdvanceDed, currency)} / month)
+                      </div>
+                    </button>
+                  </div>
+
+                  {form.advance_deduction_mode === "monthly_divide" && (
+                    <div className="flex flex-wrap items-center gap-3 p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-blue-200">
+                      <Label className="text-xs font-semibold">Divide Over Months:</Label>
+                      <Input
+                        type="number"
+                        min={1}
+                        max={60}
+                        className="h-8 w-24 text-xs font-bold"
+                        value={form.advance_divide_months || 2}
+                        onChange={(e) => handleFieldChange("advance_divide_months", Math.max(1, Number(e.target.value) || 1))}
+                      />
+                      <span className="text-xs text-blue-700 font-semibold">
+                        Monthly Deduction: {formatCurrency(estAdvanceDed, currency)} / mo
+                      </span>
+                    </div>
+                  )}
+
+                  {/* Existing Advance Entries */}
+                  {Array.isArray(form.advance_entries) && form.advance_entries.length > 0 && (
+                    <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                      {form.advance_entries.map((entry, idx) => (
+                        <div
+                          key={entry.id || idx}
+                          className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-white dark:bg-slate-900 border text-xs"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="font-mono text-[11px] text-muted-foreground shrink-0">{entry.date}</span>
+                            <span className="font-bold text-rose-700 shrink-0">{formatCurrency(entry.amount, currency)}</span>
+                            {entry.note && (
+                              <span className="text-muted-foreground truncate">• {entry.note}</span>
+                            )}
+                          </div>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="h-6 w-6 text-slate-400 hover:text-red-600 shrink-0"
+                            onClick={() => handleRemoveAdvanceEntry(entry.id)}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </Button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Add New Advance Entry Row */}
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-1">
+                    <div className="sm:col-span-3">
+                      <Input
+                        type="number"
+                        placeholder="Amount ₹"
+                        className="h-8 text-xs bg-white dark:bg-slate-900"
+                        value={newAdvAmount}
+                        onChange={(e) => setNewAdvAmount(e.target.value)}
+                      />
+                    </div>
+                    <div className="sm:col-span-3">
+                      <Input
+                        type="date"
+                        className="h-8 text-xs bg-white dark:bg-slate-900"
+                        value={newAdvDate}
+                        onChange={(e) => setNewAdvDate(e.target.value)}
+                      />
+                    </div>
+                    <div className="sm:col-span-4">
+                      <Input
+                        type="text"
+                        placeholder="Note (e.g. Site advance)"
+                        className="h-8 text-xs bg-white dark:bg-slate-900"
+                        value={newAdvNote}
+                        onChange={(e) => setNewAdvNote(e.target.value)}
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={handleAddAdvanceEntry}
+                        className="h-8 w-full text-xs bg-rose-600 hover:bg-rose-700 text-white font-semibold"
+                      >
+                        <Plus className="w-3.5 h-3.5 mr-1" /> Add
+                      </Button>
+                    </div>
+                  </div>
+                </div>
               </TabsContent>
 
               {/* TAB 3: Employee Signature */}
@@ -998,9 +1178,17 @@ export function SalaryStructureDialog({
                         </span>
                       </div>
                       <div className="flex justify-between py-1 border-t text-emerald-700 dark:text-emerald-400">
-                        <span>Default Deductions:</span>
+                        <span>Statutory Deductions:</span>
                         <span className="font-bold">₹0.00</span>
                       </div>
+                      {estAdvanceDed > 0 && (
+                        <div className="flex justify-between py-1 border-t text-rose-600 dark:text-rose-400">
+                          <span>
+                            Advance Deduction{form.advance_deduction_mode === "monthly_divide" ? ` (÷${form.advance_divide_months || 2}m)` : " (Full)"}:
+                          </span>
+                          <span className="font-bold">- {formatCurrency(estAdvanceDed, currency)}</span>
+                        </div>
+                      )}
                     </div>
 
                     <div className="p-3 bg-emerald-50 dark:bg-emerald-950/40 rounded-xl border border-emerald-200 dark:border-emerald-800 text-center space-y-1">
@@ -1110,6 +1298,14 @@ export function SalaryStructureDialog({
                     {estOtherDed > 0 && (
                       <div className="flex justify-between">
                         <span>• {form.other_deductions_label || "Other Ded"}:</span> <span>- {formatCurrency(estOtherDed, currency)}</span>
+                      </div>
+                    )}
+                    {estAdvanceDed > 0 && (
+                      <div className="flex justify-between text-rose-600">
+                        <span>
+                          • Advance{form.advance_deduction_mode === "monthly_divide" ? ` (÷${form.advance_divide_months || 2}m)` : " (Full)"}:
+                        </span>{" "}
+                        <span>- {formatCurrency(estAdvanceDed, currency)}</span>
                       </div>
                     )}
                   </div>
