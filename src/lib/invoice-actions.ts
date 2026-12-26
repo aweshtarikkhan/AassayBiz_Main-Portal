@@ -285,20 +285,20 @@ export async function cancelVoidInvoiceRecord(
   invoiceId: string,
   orgId: string,
   userId?: string
-): Promise<{ success: boolean; error?: string; restoredCount: number }> {
+): Promise<{ success: boolean; error?: string; restoredCount: number; restoredAdvanceAmount?: number }> {
   try {
     const { data: inv } = await (supabase as any)
       .from("invoices")
-      .select("id, invoice_number, status, total")
+      .select("id, invoice_number, status, total, amount_paid")
       .eq("id", invoiceId)
       .maybeSingle();
 
     if (!inv) {
-      return { success: false, error: "Invoice not found", restoredCount: 0 };
+      return { success: false, error: "Invoice not found", restoredCount: 0, restoredAdvanceAmount: 0 };
     }
 
     if (inv.status === "void") {
-      return { success: true, restoredCount: 0 };
+      return { success: true, restoredCount: 0, restoredAdvanceAmount: 0 };
     }
 
     // 1. Restore inventory stock
@@ -310,19 +310,39 @@ export async function cancelVoidInvoiceRecord(
       userId
     );
 
-    // 2. Mark invoice as void with balance_due = 0
+    // 2. Restore any utilized advance credit payments linked to this invoice
+    let restoredAdvanceAmount = 0;
+    const { data: advPayments } = await (supabase as any)
+      .from("payments")
+      .select("id, amount")
+      .eq("invoice_id", invoiceId)
+      .eq("payment_mode", "advance_credit");
+
+    if (advPayments && advPayments.length > 0) {
+      restoredAdvanceAmount = advPayments.reduce((sum: number, p: any) => sum + Number(p.amount || 0), 0);
+      const { error: delAdvErr } = await (supabase as any)
+        .from("payments")
+        .delete()
+        .eq("invoice_id", invoiceId)
+        .eq("payment_mode", "advance_credit");
+      if (delAdvErr) throw delAdvErr;
+    }
+
+    // 3. Mark invoice as void with balance_due = 0 (and deduct restored advance from amount_paid)
+    const updatedAmountPaid = Math.max(0, Number(inv.amount_paid || 0) - restoredAdvanceAmount);
     const { error: updErr } = await (supabase as any)
       .from("invoices")
       .update({
         status: "void",
         balance_due: 0,
+        amount_paid: updatedAmountPaid,
         updated_at: new Date().toISOString(),
       })
       .eq("id", invoiceId);
 
     if (updErr) throw updErr;
 
-    // 3. Log audit
+    // 4. Log audit
     if (orgId && userId) {
       await logAudit({
         orgId,
@@ -330,19 +350,20 @@ export async function cancelVoidInvoiceRecord(
         entityType: "invoice",
         entityId: invoiceId,
         action: "void",
-        description: `Invoice ${inv.invoice_number} voided & ${restoredCount} items restocked to inventory`,
+        description: `Invoice ${inv.invoice_number} voided & ${restoredCount} items restocked to inventory${restoredAdvanceAmount > 0 ? ` (₹${restoredAdvanceAmount.toLocaleString("en-IN")} advance credit restored)` : ""}`,
         metadata: {
           previous_status: inv.status,
           new_status: "void",
           items_restored: restoredCount,
+          restored_advance_amount: restoredAdvanceAmount,
           invoice_total: inv.total,
         },
       });
     }
 
-    return { success: true, restoredCount };
+    return { success: true, restoredCount, restoredAdvanceAmount };
   } catch (err: any) {
     console.error("Error in cancelVoidInvoiceRecord:", err);
-    return { success: false, error: err?.message || "Failed to void invoice", restoredCount: 0 };
+    return { success: false, error: err?.message || "Failed to void invoice", restoredCount: 0, restoredAdvanceAmount: 0 };
   }
 }

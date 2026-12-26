@@ -1,5 +1,6 @@
 import React from "react";
 import { resolveLineTaxRate } from "@/lib/invoiceCalculations";
+import { PoweredByAassay, resolvePartyGst } from "./OrgBrandingHelpers";
 
 interface PosDetailedInvoiceTemplateProps {
   org: any;
@@ -25,8 +26,9 @@ export function PosDetailedInvoiceTemplate({
 
   const referredBy = (invoice?.metadata as any)?.referred_by;
   const referredByLabel = (invoice?.metadata as any)?.referred_by_label || "Referred By";
-  const clientName = (invoice?.metadata as any)?.client_name || (parsedBillTo && typeof parsedBillTo === "object" ? parsedBillTo.name : null) || (invoice.clients as any)?.display_name || (invoice.clients as any)?.company_name || invoice.client_name || "Walk-in Customer";
-  const clientPhone = (invoice?.metadata as any)?.client_mobile || (parsedBillTo && typeof parsedBillTo === "object" ? parsedBillTo.phone : null) || (invoice.clients as any)?.phone || invoice.client_phone || "-";
+  const clientName = (invoice?.metadata as any)?.client_name || (parsedBillTo && typeof parsedBillTo === "object" ? parsedBillTo.name : null) || (invoice.clients as any)?.display_name || (invoice.clients as any)?.company_name || (invoice.vendors as any)?.display_name || (invoice.vendors as any)?.name || invoice.client_name || "Walk-in Customer";
+  const clientPhone = (invoice?.metadata as any)?.client_mobile || (parsedBillTo && typeof parsedBillTo === "object" ? parsedBillTo.phone : null) || (invoice.clients as any)?.phone || (invoice.vendors as any)?.phone || invoice.client_phone || "-";
+  const clientGst = resolvePartyGst(invoice, parsedBillTo);
   const number = type === "estimate" ? invoice.estimate_number : (type === "po" ? invoice.po_number : (type === "bill" ? invoice.bill_number : invoice.invoice_number));
 
   const addressLines: string[] = [];
@@ -157,6 +159,12 @@ export function PosDetailedInvoiceTemplate({
           <span>Customer Mobile :</span>
           <span>{clientPhone}</span>
         </div>
+        {clientGst && (
+          <div className="flex justify-between">
+            <span>GSTIN :</span>
+            <span className="font-semibold">{clientGst}</span>
+          </div>
+        )}
         {referredBy && (
           <div className="flex justify-between">
             <span>{referredByLabel} :</span>
@@ -312,6 +320,7 @@ export function PosDetailedInvoiceTemplate({
       <div className="text-center font-bold text-[11px] py-1">
         Thank You Please Visit Again
       </div>
+      <PoweredByAassay compact />
     </div>
   );
 }

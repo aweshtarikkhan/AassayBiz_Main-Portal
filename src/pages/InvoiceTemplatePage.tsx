@@ -9,7 +9,7 @@ import { Check, FileText, Palette, Eye } from "lucide-react";
 import { useAppStore } from "@/store/app-store";
 import { useToast } from "@/hooks/use-toast";
 import { supabase } from "@/integrations/supabase/client";
-import { DOCUMENT_TEMPLATES, PAPER_SIZES } from "@/lib/document-templates";
+import { DOCUMENT_TEMPLATES, PAPER_SIZES, getCompatibleTemplatesForOrg } from "@/lib/document-templates";
 import { StyledInvoiceTemplate } from "@/components/invoice/StyledInvoiceTemplate";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { isRetailOrg } from "@/lib/business-category";
@@ -219,21 +219,11 @@ export default function InvoiceTemplatePage({ embedded = false }: { embedded?: b
 
   const handlePaperSizeChange = async (sizeId: string) => {
     if (!org) return;
-    const compatible = DOCUMENT_TEMPLATES.filter((t) => {
-      if (sizeId === "a5") {
-        if (isRetail) return t.id === "retail_a5" || t.id === "retail_classic";
-        return t.id === "industry_a5_modern" || t.id === "industry_a5_classic";
-      }
-      if (sizeId === "a6") {
-        return t.id === "industry_a6_monochrome" || t.id === "industry_a6_slant" || t.id === "industry_a6_geometric";
-      }
-      if (sizeId === "pos80") return t.id === "pos_clean" || t.id === "pos_detailed";
-      return ((t as any).recommendedPaperSize || "a4") === sizeId;
-    });
+    const compatible = getCompatibleTemplatesForOrg(DOCUMENT_TEMPLATES, sizeId, isRetail);
     let newTemplate = selected;
     const currentTpl = DOCUMENT_TEMPLATES.find((t) => t.id === selected);
     const currentSize = (currentTpl as any)?.recommendedPaperSize || "a4";
-    if (currentSize !== sizeId && compatible.length > 0) {
+    if ((currentSize !== sizeId || !compatible.some((t) => t.id === selected)) && compatible.length > 0) {
       newTemplate = compatible[0]?.id || selected;
     }
 
@@ -257,38 +247,7 @@ export default function InvoiceTemplatePage({ embedded = false }: { embedded?: b
     });
   };
 
-  const displayTemplates = DOCUMENT_TEMPLATES.filter((t) => {
-    if (paperSize === "a5") {
-      if (isRetail) return t.id === "retail_a5" || t.id === "retail_classic";
-      return t.id === "industry_a5_modern" || t.id === "industry_a5_classic";
-    }
-    if (paperSize === "a6") {
-      return t.id === "industry_a6_monochrome" || t.id === "industry_a6_slant" || t.id === "industry_a6_geometric";
-    }
-    if (paperSize === "pos80") {
-      return t.id === "pos_clean" || t.id === "pos_detailed";
-    }
-    if (isRetail) {
-      // In retail, strictly show only the retail A5 & POS templates
-      return t.id === "retail_a5" || t.id === "retail_classic" || t.id === "pos_clean" || t.id === "pos_detailed";
-    }
-    // In Industry category on A4 / other sizes, do not show retail, A5, A6 or POS templates
-    if (
-      t.id === "retail_a5" ||
-      t.id === "retail_classic" ||
-      t.id === "industry_a5_modern" ||
-      t.id === "industry_a5_classic" ||
-      t.id === "industry_a6_monochrome" ||
-      t.id === "industry_a6_slant" ||
-      t.id === "industry_a6_geometric" ||
-      t.id === "pos_clean" ||
-      t.id === "pos_detailed"
-    ) {
-      return false;
-    }
-    const rec = (t as any).recommendedPaperSize || "a4";
-    return rec === paperSize;
-  });
+  const displayTemplates = getCompatibleTemplatesForOrg(DOCUMENT_TEMPLATES, paperSize, isRetail);
 
   const sampleOrg = {
     ...org,

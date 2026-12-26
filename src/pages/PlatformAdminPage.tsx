@@ -39,6 +39,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ADMIN_FEATURE_GROUPS } from "@/store/feature-store";
+import { normalizePlanKey } from "@/lib/subscription";
 import { PlansManager } from "@/components/admin/PlansManager";
 import { CouponsManager } from "@/components/admin/CouponsManager";
 import { PlatformSettingsManager } from "@/components/admin/PlatformSettingsManager";
@@ -1162,15 +1163,6 @@ export default function PlatformAdminPage() {
   };
 
   const handlePlansChange = async (orgId: string, currentPlans: string[], toggledPlan: string) => {
-    const normalizePlanKey = (p: string) => {
-      if (p === 'plan_2') return 'accounting';
-      if (p === 'plan_3') return 'suite';
-      if (p === 'plan_4') return 'hr';
-      if (p === 'plan_5') return 'crm';
-      if (p === 'plan_6') return 'promotion';
-      return p;
-    };
-
     const normalizedCurrent = Array.from(new Set(['free', ...(currentPlans || []).map(normalizePlanKey)]));
 
     let newPlans: string[];

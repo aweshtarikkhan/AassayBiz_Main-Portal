@@ -24,6 +24,14 @@ import { NavLink } from "@/components/NavLink";
 import { SalariesTab } from "@/components/payroll/SalariesTab";
 import { calculateHoursLoginToShiftEnd, isAutoClockOut } from "@/lib/salary-calculator";
 import { safeFormatTime, safeFormatDate, toHHmm } from "@/lib/utils";
+import {
+  AttendanceRosterConfig,
+  EmployeeScheduleMode,
+  HolidayWorkReward,
+  HolidayLeaveType,
+  getAttendanceRosterConfig,
+  isEmployeeScheduledOff,
+} from "@/lib/attendance-roster";
 
 type Status = string;
 
@@ -102,6 +110,108 @@ export default function AttendancePage() {
   const [weeklyOffs, setWeeklyOffs] = useState<number[]>(org?.weekly_offs || [0]);
   const [dailyWagesEnabled, setDailyWagesEnabled] = useState<boolean>(!!(org as any)?.daily_wages_enabled);
   const [enableIndividualWeekOffs, setEnableIndividualWeekOffs] = useState<boolean>(!!(org as any)?.enable_individual_week_offs);
+  const [rosterConfig, setRosterConfig] = useState<AttendanceRosterConfig>(() => getAttendanceRosterConfig(org));
+
+  const saveRosterConfig = async (nextConfig: AttendanceRosterConfig, silent = false) => {
+    if (!org?.id) return;
+    setRosterConfig(nextConfig);
+    const updatedAddress = {
+      ...((org as any)?.address && typeof (org as any).address === "object" ? (org as any).address : {}),
+      attendance_roster_config: nextConfig,
+    };
+    const { error } = await (supabase as any)
+      .from("organizations")
+      .update({ address: updatedAddress })
+      .eq("id", org.id);
+    if (error) {
+      if (!silent) toast({ title: "Failed to save roster/holiday settings", description: error.message, variant: "destructive" });
+      return;
+    }
+    setOrganization({ ...org, address: updatedAddress } as any);
+    if (!silent) {
+      toast({ title: "Roster & Holiday Settings Saved", description: "Updated schedule and holiday reward rules." });
+    }
+  };
+
+  const creditHolidayWorkBalances = async (
+    recordsToCheck: { employee_id: string; date: string; status: string }[],
+    holidaysList: any[] = holidays
+  ) => {
+    if (!org?.id || rosterConfig.holiday_work_reward === "none") return;
+    const leaveType: HolidayLeaveType =
+      rosterConfig.holiday_work_reward === "comp_off"
+        ? "comp_off"
+        : rosterConfig.holiday_work_leave_type || "el_pl";
+
+    const currentLogs = { ...(rosterConfig.credited_holiday_logs || {}) };
+    let creditedCount = 0;
+
+    for (const rec of recordsToCheck) {
+      const isCompanyHol = holidaysList.some((h: any) => h.date === rec.date);
+      if (!isCompanyHol) continue;
+      if (!["present", "late", "wfh", "od", "half_day"].includes(rec.status)) continue;
+
+      const logKey = `${rec.employee_id}|${rec.date}`;
+      if (currentLogs[logKey]) continue;
+
+      const credit = rec.status === "half_day" ? 0.5 : 1;
+
+      try {
+        const { data: existingBal, error: fetchErr } = await (supabase as any)
+          .from("employee_leave_balances")
+          .select("id, accrued, used")
+          .eq("employee_id", rec.employee_id)
+          .eq("leave_type", leaveType)
+          .maybeSingle();
+
+        if (fetchErr) throw fetchErr;
+
+        const currentAccrued = Number(existingBal?.accrued ?? 0);
+        const currentUsed = Number(existingBal?.used ?? 0);
+
+        const { error: upsertErr } = await (supabase as any)
+          .from("employee_leave_balances")
+          .upsert(
+            {
+              org_id: org.id,
+              employee_id: rec.employee_id,
+              leave_type: leaveType,
+              accrued: +(currentAccrued + credit).toFixed(2),
+              used: currentUsed,
+            },
+            { onConflict: "employee_id,leave_type" }
+          );
+
+        if (upsertErr) throw upsertErr;
+
+        try {
+          await (supabase as any).from("leave_transactions").insert({
+            org_id: org.id,
+            employee_id: rec.employee_id,
+            leave_type: leaveType,
+            transaction_type: "credit",
+            amount: credit,
+            reason: `Worked on Company Holiday (${rec.date})`,
+          });
+        } catch (txErr) {
+          console.warn("Holiday leave transaction log notice:", txErr);
+        }
+
+        currentLogs[logKey] = true;
+        creditedCount += credit;
+      } catch (err) {
+        console.warn("Holiday balance credit failed:", err);
+      }
+    }
+
+    if (creditedCount > 0) {
+      await saveRosterConfig({ ...rosterConfig, credited_holiday_logs: currentLogs }, true);
+      toast({
+        title: "Holiday Work Balance Credited",
+        description: `Added +${creditedCount} ${leaveType === "comp_off" ? "Comp-Off" : leaveType.toUpperCase()} to employee leave balance.`,
+      });
+    }
+  };
   const [dailyDate, setDailyDate] = useState(() => format(new Date(), "yyyy-MM-dd"));
   const [dailyLogs, setDailyLogs] = useState<Record<string, any>>({});
   const [loadingDaily, setLoadingDaily] = useState(false);
@@ -141,6 +251,15 @@ export default function AttendancePage() {
     } catch {}
     return "monthly";
   });
+
+  useEffect(() => {
+    const cfg = getAttendanceRosterConfig(org);
+    setRosterConfig(cfg);
+    if (!cfg.roster_enabled && activeTab === "roster") {
+      setActiveTab("monthly");
+    }
+  }, [org, activeTab]);
+
   // Respond to URL query changes dynamically
   useEffect(() => {
     const handleUrlTab = () => {
@@ -604,11 +723,8 @@ export default function AttendancePage() {
         // 4. If HR already manually set an explicit status in map, keep it
         if (map[key] && !newAutoKeys.has(key)) return;
 
-        // 5. Weekly offs and holidays
-        const effectiveWeeklyOffs = ((org as any)?.enable_individual_week_offs && Array.isArray(emp.weekly_offs) && emp.weekly_offs.length > 0)
-          ? emp.weekly_offs
-          : orgWeeklyOffs;
-        const isOff = effectiveWeeklyOffs.includes(d.getDay());
+        // 5. Weekly offs / Roster offs and holidays
+        const { isOff } = isEmployeeScheduledOff(emp, d.getDay(), ds, org, rosterConfig);
         const isHoliday = holsList.some((h: any) => h.date === ds);
         if (isOff || isHoliday) { map[key] = "holiday"; return; } else if (ds < todayStr) {
           // Past day without attendance -> auto mark absent
@@ -709,10 +825,7 @@ export default function AttendancePage() {
       
       const records = rangeDays.map((d) => {
         const ds = format(d, "yyyy-MM-dd");
-        const effectiveWeeklyOffs = ((org as any)?.enable_individual_week_offs && Array.isArray(selectedEmpDetail.weekly_offs) && selectedEmpDetail.weekly_offs.length > 0)
-          ? selectedEmpDetail.weekly_offs
-          : orgWeeklyOffs;
-        const isOff = effectiveWeeklyOffs.includes(d.getDay());
+        const { isOff } = isEmployeeScheduledOff(selectedEmpDetail, d.getDay(), ds, org, rosterConfig);
         const isHoliday = holidays.some(h => h.date === ds);
         const approvedLeave = approvedLeaveMap[`${selectedEmpDetail.id}|${ds}`];
         const clk = clkMap[ds];
@@ -869,6 +982,9 @@ export default function AttendancePage() {
     }
     if (clkRows.length > 0) {
       await (supabase as any).from("attendances").upsert(clkRows, { onConflict: "employee_id,date" });
+      await creditHolidayWorkBalances(
+        clkRows.map((c) => ({ employee_id: c.employee_id, date: c.date, status: c.status }))
+      );
     }
 
     setSaving(false);
@@ -888,7 +1004,7 @@ export default function AttendancePage() {
         activeDaysInMonth++;
         if (ds > todayStr) return; // Future dates are locked (shown as '—') and never counted in Monthly Summary
 
-        const isOff = orgWeeklyOffs.includes(d.getDay());
+        const { isOff } = isEmployeeScheduledOff(emp, d.getDay(), ds, org, rosterConfig);
         const isHoliday = holidays.some((hol) => hol.date === ds);
 
         // Match Monthly Overview grid priority: Holiday/Off -> recorded/auto att -> absent
@@ -1263,6 +1379,10 @@ export default function AttendancePage() {
         console.warn("Manual punch sync to attendance singular failed:", e);
       }
 
+      await creditHolidayWorkBalances([
+        { employee_id: manualPunchEmp.id, date: dailyDate, status: "present" },
+      ]);
+
       toast({ title: "Punch Recorded", description: `Saved check-in / check-out time for ${manualPunchEmp.name}` });
       setManualPunchEmp(null);
       fetchDailyLogs(dailyDate);
@@ -1582,7 +1702,9 @@ export default function AttendancePage() {
       <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
         <TabsList className="mb-4 flex-wrap">
           <TabsTrigger value="monthly">Monthly Overview</TabsTrigger>
-          <TabsTrigger value="roster">Roster Planner</TabsTrigger>
+          {rosterConfig.roster_enabled && (
+            <TabsTrigger value="roster">Roster Planner</TabsTrigger>
+          )}
           <TabsTrigger value="daily">Daily Clock Logs</TabsTrigger>
 
           <TabsTrigger value="regularizations" className="flex items-center gap-1.5 relative">
@@ -1824,9 +1946,56 @@ export default function AttendancePage() {
 
       <TabsContent value="roster" className="space-y-4">
         <Card>
-          <CardHeader>
-            <CardTitle>Roster Planner (Future Dates)</CardTitle>
-            <p className="text-sm text-muted-foreground">Plan rotational week-offs by clicking a cell to toggle it as a "Week Off". Don't forget to click Save at the top!</p>
+          <CardHeader className="space-y-3">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div>
+                <CardTitle className="flex items-center gap-2">
+                  Roster Planner
+                  <Badge variant="outline" className={rosterConfig.roster_enabled ? "bg-emerald-50 text-emerald-700 border-emerald-300" : "bg-slate-100 text-slate-600"}>
+                    {rosterConfig.roster_enabled ? "Roster ON" : "Roster OFF"}
+                  </Badge>
+                </CardTitle>
+                <p className="text-sm text-muted-foreground mt-0.5">
+                  Plan rotational week-offs per employee. Some employees can use Roster while others follow fixed Company Weekly Offs.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-4 p-2.5 rounded-xl border bg-slate-50/80 dark:bg-slate-900/40">
+                <div className="flex items-center gap-2">
+                  <Switch
+                    id="roster-enabled-switch"
+                    checked={rosterConfig.roster_enabled}
+                    onCheckedChange={(checked) => {
+                      saveRosterConfig({
+                        ...rosterConfig,
+                        roster_enabled: checked,
+                      });
+                    }}
+                  />
+                  <Label htmlFor="roster-enabled-switch" className="text-xs font-bold cursor-pointer">
+                    Roster System {rosterConfig.roster_enabled ? "ON" : "OFF"}
+                  </Label>
+                </div>
+
+                {rosterConfig.roster_enabled && (
+                  <div className="flex items-center gap-2 pl-3 border-l">
+                    <Switch
+                      id="roster-keep-weekly-off"
+                      checked={rosterConfig.keep_weekly_off_with_roster}
+                      onCheckedChange={(checked) => {
+                        saveRosterConfig({
+                          ...rosterConfig,
+                          keep_weekly_off_with_roster: checked,
+                        });
+                      }}
+                    />
+                    <Label htmlFor="roster-keep-weekly-off" className="text-xs font-medium cursor-pointer">
+                      Keep Weekly Off with Roster
+                    </Label>
+                  </div>
+                )}
+              </div>
+            </div>
           </CardHeader>
           <CardContent className="p-0 overflow-auto">
             {loading ? (
@@ -1839,7 +2008,7 @@ export default function AttendancePage() {
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead className="sticky left-0 bg-background z-10 min-w-[180px]">Employee</TableHead>
+                    <TableHead className="sticky left-0 bg-background z-10 min-w-[230px]">Employee &amp; Schedule Mode</TableHead>
                     {days.map((d) => (
                       <TableHead key={d.toISOString()} className="text-center px-1">
                         <div className="text-[10px] text-muted-foreground">{format(d, "EEE")}</div>
@@ -1849,45 +2018,85 @@ export default function AttendancePage() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {employees.map((emp) => (
+                  {employees.map((emp) => {
+                    const empMode: EmployeeScheduleMode = rosterConfig.employee_schedule_modes[emp.id] || "roster";
+                    const empRosterDates = Array.isArray(rosterConfig.roster_off_dates[emp.id]) ? rosterConfig.roster_off_dates[emp.id] : [];
+                    return (
                     <TableRow key={emp.id}>
-                      <TableCell className="sticky left-0 bg-background z-10 font-medium">{emp.name}</TableCell>
+                      <TableCell className="sticky left-0 bg-background z-10 font-medium">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate max-w-[125px]" title={emp.name}>{emp.name}</span>
+                          <select
+                            value={empMode}
+                            disabled={!rosterConfig.roster_enabled}
+                            onChange={(e) => {
+                              const nextMode = e.target.value as EmployeeScheduleMode;
+                              saveRosterConfig({
+                                ...rosterConfig,
+                                employee_schedule_modes: {
+                                  ...rosterConfig.employee_schedule_modes,
+                                  [emp.id]: nextMode,
+                                },
+                              });
+                            }}
+                            className="h-6 px-1.5 rounded border border-slate-200 bg-white text-[10px] font-semibold text-slate-700 disabled:opacity-50 cursor-pointer"
+                            title="Choose whether this employee follows Roster, Company Weekly Off, or Both"
+                          >
+                            <option value="roster">Roster</option>
+                            <option value="weekly_off">Weekly Off</option>
+                            <option value="both">Both</option>
+                          </select>
+                        </div>
+                      </TableCell>
                         {days.map((d) => {
                         const ds = format(d, "yyyy-MM-dd");
-                        const recordedStatus = att[`${emp.id}|${ds}`];
-                        const orgWeeklyOffs = org?.weekly_offs || [0];
-                        
-                        // Effective weekly offs from profile
-                        const effectiveWeeklyOffs = ((org as any)?.enable_individual_week_offs && Array.isArray(emp.weekly_offs) && emp.weekly_offs.length > 0)
-                          ? emp.weekly_offs
-                          : orgWeeklyOffs;
-
-                        const isDefaultOff = effectiveWeeklyOffs.includes(d.getDay());
                         const isHoliday = holidays.some((h) => h.date === ds);
-                        
-                        // Current displayed state
-                        const isRosterOff = recordedStatus === "holiday" || (!recordedStatus && (isDefaultOff || isHoliday));
+                        const { isOff, isRosterOff, isWeeklyOff } = isEmployeeScheduledOff(emp, d.getDay(), ds, org, rosterConfig);
+                        const isAnyOff = isOff || isHoliday;
 
                         return (
                           <TableCell key={ds} className="text-center p-1 relative">
                             <button
+                              type="button"
+                              disabled={!rosterConfig.roster_enabled || empMode === "weekly_off"}
                               onClick={() => {
-                                // In Roster, we only care about setting Holiday or "Working" (present)
-                                const nextStatus = isRosterOff ? "present" : "holiday";
-                                setCell(emp.id, ds, nextStatus);
+                                const exists = empRosterDates.includes(ds);
+                                const nextDates = exists
+                                  ? empRosterDates.filter((x) => x !== ds)
+                                  : [...empRosterDates, ds];
+                                saveRosterConfig({
+                                  ...rosterConfig,
+                                  roster_off_dates: {
+                                    ...rosterConfig.roster_off_dates,
+                                    [emp.id]: nextDates,
+                                  },
+                                }, true);
                               }}
-                              title={ds}
-                              className={`h-6 w-8 rounded border text-[10px] font-semibold flex items-center justify-center transition-all ${
-                                isRosterOff ? "bg-slate-200 text-slate-700 border-slate-300 shadow-sm" : "bg-white text-slate-300 border-dashed hover:bg-emerald-50 hover:border-emerald-300 hover:text-emerald-500"
+                              title={
+                                isHoliday
+                                  ? `${ds} (Company Holiday)`
+                                  : isRosterOff
+                                    ? `${ds} (Roster OFF — click to remove)`
+                                    : isWeeklyOff
+                                      ? `${ds} (Company Weekly Off)`
+                                      : `${ds} — click to mark Roster OFF`
+                              }
+                              className={`h-6 w-8 rounded border text-[10px] font-semibold flex items-center justify-center transition-all disabled:opacity-50 ${
+                                isRosterOff
+                                  ? "bg-blue-100 text-blue-800 border-blue-300 shadow-sm"
+                                  : isAnyOff
+                                    ? "bg-slate-200 text-slate-700 border-slate-300 shadow-sm"
+                                    : "bg-white text-slate-300 border-dashed hover:bg-blue-50 hover:border-blue-300 hover:text-blue-600"
                               }`}
                             >
-                              {isRosterOff ? "OFF" : "+"}
+                              {isRosterOff ? "R-OFF" : isAnyOff ? "OFF" : "+"}
                             </button>
                           </TableCell>
                         );
                       })}
                     </TableRow>
-                  ))}
+                    );
+                  })}
                 </TableBody>
               </Table>
             )}
@@ -2413,6 +2622,82 @@ export default function AttendancePage() {
       </TabsContent>
 
       <TabsContent value="holidays" className="space-y-6">
+        {/* Roster & Company Holiday Working Rules Card */}
+        <Card className="border-blue-200/80 bg-blue-50/30 dark:bg-blue-950/10">
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base">Company Holiday &amp; Roster Controls</CardTitle>
+          </CardHeader>
+          <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {/* Roster ON/OFF + Weekly Off option */}
+            <div className="p-3.5 rounded-xl border bg-white dark:bg-slate-950 space-y-3">
+              <div className="flex items-center justify-between">
+                <div>
+                  <div className="text-sm font-bold">Roster Planner</div>
+                  <div className="text-xs text-muted-foreground">
+                    Enable rotational Roster off-days (turns off fixed Weekly Off unless enabled below)
+                  </div>
+                </div>
+                <Switch
+                  checked={rosterConfig.roster_enabled}
+                  onCheckedChange={(checked) =>
+                    saveRosterConfig({ ...rosterConfig, roster_enabled: checked })
+                  }
+                />
+              </div>
+              {rosterConfig.roster_enabled && (
+                <div className="flex items-center justify-between pt-2 border-t">
+                  <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Also keep Company Weekly Off ON with Roster
+                  </div>
+                  <Switch
+                    checked={rosterConfig.keep_weekly_off_with_roster}
+                    onCheckedChange={(checked) =>
+                      saveRosterConfig({ ...rosterConfig, keep_weekly_off_with_roster: checked })
+                    }
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* Holiday Present Reward: Comp-Off vs Leave Credit */}
+            <div className="p-3.5 rounded-xl border bg-white dark:bg-slate-950 space-y-2.5">
+              <div className="text-sm font-bold">If Employee is Present on Company Holiday</div>
+              <div className="text-xs text-muted-foreground">
+                Automatically credit Comp-Off or Leave to the employee&apos;s balance when they work on a Company Holiday.
+              </div>
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <select
+                  value={
+                    rosterConfig.holiday_work_reward === "none"
+                      ? "none"
+                      : rosterConfig.holiday_work_reward === "comp_off"
+                        ? "comp_off"
+                        : `leave:${rosterConfig.holiday_work_leave_type || "casual"}`
+                  }
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    if (v === "none") {
+                      saveRosterConfig({ ...rosterConfig, holiday_work_reward: "none" });
+                    } else if (v === "comp_off") {
+                      saveRosterConfig({ ...rosterConfig, holiday_work_reward: "comp_off", holiday_work_leave_type: "comp_off" });
+                    } else {
+                      const lt = v.replace("leave:", "") as HolidayLeaveType;
+                      saveRosterConfig({ ...rosterConfig, holiday_work_reward: "leave_credit", holiday_work_leave_type: lt });
+                    }
+                  }}
+                  className="h-8 px-2.5 rounded-md border border-slate-200 bg-white text-xs font-semibold cursor-pointer"
+                >
+                  <option value="none">Normal (No Extra Balance)</option>
+                  <option value="comp_off">Comp-Off (+1 CO to balance)</option>
+                  <option value="leave:casual">Add to Casual Leave (+1 CL)</option>
+                  <option value="leave:el_pl">Add to Earned / Paid Leave (+1 EL/PL)</option>
+                  <option value="leave:sick">Add to Sick Leave (+1 SL)</option>
+                </select>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           <Card>
             <CardHeader>
@@ -2567,6 +2852,116 @@ export default function AttendancePage() {
                 checked={enableIndividualWeekOffs}
                 onCheckedChange={setEnableIndividualWeekOffs}
               />
+            </div>
+
+            {/* Roster Planner ON/OFF & Holiday Present Reward Settings */}
+            <div className="p-4 border rounded-xl bg-blue-50/40 dark:bg-blue-950/10 space-y-4">
+              <div className="flex items-start justify-between gap-4">
+                <div className="space-y-1">
+                  <Label htmlFor="settings-roster-toggle" className="text-base font-semibold cursor-pointer">
+                    Roster Planner System
+                  </Label>
+                  <p className="text-xs text-muted-foreground">
+                    Turn ON to use rotational Roster off-days. When ON, fixed Company Weekly Off is turned OFF for Roster staff unless enabled below, and you can choose Roster vs Weekly Off per employee in the Roster Planner tab.
+                  </p>
+                </div>
+                <Switch
+                  id="settings-roster-toggle"
+                  checked={rosterConfig.roster_enabled}
+                  onCheckedChange={(checked) =>
+                    saveRosterConfig({ ...rosterConfig, roster_enabled: checked })
+                  }
+                />
+              </div>
+
+              {rosterConfig.roster_enabled && (
+                <div className="space-y-3 pt-3 border-t">
+                  <div className="flex items-center justify-between">
+                    <Label htmlFor="settings-roster-weekly-toggle" className="text-sm font-medium cursor-pointer">
+                      Keep Company Weekly Off ON along with Roster
+                    </Label>
+                    <Switch
+                      id="settings-roster-weekly-toggle"
+                      checked={rosterConfig.keep_weekly_off_with_roster}
+                      onCheckedChange={(checked) =>
+                        saveRosterConfig({ ...rosterConfig, keep_weekly_off_with_roster: checked })
+                      }
+                    />
+                  </div>
+
+                  {/* Select which employees follow Roster vs Fixed Weekly Off */}
+                  <div className="space-y-2 pt-2 border-t">
+                    <Label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                      Select Employees for Roster (Checked = Roster, Unchecked = Fixed Weekly Off)
+                    </Label>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 max-h-44 overflow-y-auto p-2 rounded-lg border bg-white dark:bg-slate-950">
+                      {employees.map((emp) => {
+                        const mode = rosterConfig.employee_schedule_modes[emp.id] || "roster";
+                        const isRoster = mode === "roster" || mode === "both";
+                        return (
+                          <label
+                            key={emp.id}
+                            className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded border text-xs cursor-pointer hover:bg-slate-50"
+                          >
+                            <span className="truncate font-medium">{emp.name}</span>
+                            <input
+                              type="checkbox"
+                              checked={isRoster}
+                              onChange={(e) => {
+                                const nextMode: EmployeeScheduleMode = e.target.checked ? "roster" : "weekly_off";
+                                saveRosterConfig({
+                                  ...rosterConfig,
+                                  employee_schedule_modes: {
+                                    ...rosterConfig.employee_schedule_modes,
+                                    [emp.id]: nextMode,
+                                  },
+                                }, true);
+                              }}
+                              className="rounded border-slate-300 text-blue-600"
+                            />
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div className="pt-3 border-t space-y-2">
+                <Label className="text-sm font-semibold">Company Holiday Working Reward (When Present on Holiday)</Label>
+                <p className="text-xs text-muted-foreground">
+                  Choose whether employees who are Present on a Company Holiday earn a Comp-Off or Leave added to their leave balance.
+                </p>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <select
+                    value={
+                      rosterConfig.holiday_work_reward === "none"
+                        ? "none"
+                        : rosterConfig.holiday_work_reward === "comp_off"
+                          ? "comp_off"
+                          : `leave:${rosterConfig.holiday_work_leave_type || "casual"}`
+                    }
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      if (v === "none") {
+                        saveRosterConfig({ ...rosterConfig, holiday_work_reward: "none" });
+                      } else if (v === "comp_off") {
+                        saveRosterConfig({ ...rosterConfig, holiday_work_reward: "comp_off", holiday_work_leave_type: "comp_off" });
+                      } else {
+                        const lt = v.replace("leave:", "") as HolidayLeaveType;
+                        saveRosterConfig({ ...rosterConfig, holiday_work_reward: "leave_credit", holiday_work_leave_type: lt });
+                      }
+                    }}
+                    className="h-9 px-3 rounded-md border border-slate-200 bg-white text-xs font-semibold cursor-pointer"
+                  >
+                    <option value="none">Normal (No Extra Balance)</option>
+                    <option value="comp_off">Comp-Off (+1 CO to balance)</option>
+                    <option value="leave:casual">Add to Casual Leave (+1 CL)</option>
+                    <option value="leave:el_pl">Add to Earned / Paid Leave (+1 EL/PL)</option>
+                    <option value="leave:sick">Add to Sick Leave (+1 SL)</option>
+                  </select>
+                </div>
+              </div>
             </div>
 
             <div className="space-y-3 pt-2">

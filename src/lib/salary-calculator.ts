@@ -1,4 +1,5 @@
-import { eachDayOfInterval, format, parseISO } from "date-fns";
+import { addMonths, eachDayOfInterval, format, parseISO } from "date-fns";
+import { isEmployeeScheduledOff } from "./attendance-roster";
 
 export interface AdvancePaymentEntry {
   id: string;
@@ -44,8 +45,9 @@ export interface SalaryStructure {
   tds_amount: number;
   loan_emi: number;
   advance_entries?: AdvancePaymentEntry[];
-  advance_deduction_mode?: 'full_this_month' | 'monthly_divide';
+  advance_deduction_mode?: 'full_this_month' | 'monthly_divide' | 'custom_schedule';
   advance_divide_months?: number;
+  advance_custom_schedule?: Record<string, number>;
   other_deductions: number;
   other_deductions_label?: string; // Custom name for other deductions (e.g. "Uniform Charge", "Mess Fee")
   
@@ -86,6 +88,7 @@ export const DEFAULT_SALARY_STRUCTURE: SalaryStructure = {
   advance_entries: [],
   advance_deduction_mode: 'full_this_month',
   advance_divide_months: 2,
+  advance_custom_schedule: {},
   other_deductions: 0,
   other_deductions_label: "Other Deductions",
   payment_mode: 'bank_transfer'
@@ -169,9 +172,36 @@ export function getTotalAdvanceAmount(struct?: Partial<SalaryStructure> | null):
   return +entries.reduce((sum, e) => sum + (Number(e?.amount) || 0), 0).toFixed(2);
 }
 
-export function getMonthlyAdvanceDeduction(struct?: Partial<SalaryStructure> | null): number {
+export function getUpcomingMonthKeys(baseMonthKey?: string, count = 3): string[] {
+  const safeBase = baseMonthKey && /^\d{4}-\d{2}$/.test(baseMonthKey)
+    ? parseISO(`${baseMonthKey}-01`)
+    : new Date();
+  return Array.from({ length: Math.max(1, count) }, (_, i) => format(addMonths(safeBase, i), 'yyyy-MM'));
+}
+
+export function formatMonthKeyLabel(monthKey: string): string {
+  if (!/^\d{4}-\d{2}$/.test(monthKey)) return monthKey;
+  try {
+    return format(parseISO(`${monthKey}-01`), 'MMM yyyy');
+  } catch {
+    return monthKey;
+  }
+}
+
+export function getMonthlyAdvanceDeduction(
+  struct?: Partial<SalaryStructure> | null,
+  targetMonthKey?: string
+): number {
   const total = getTotalAdvanceAmount(struct);
   if (total <= 0) return 0;
+  if (struct?.advance_deduction_mode === 'custom_schedule') {
+    const schedule = struct?.advance_custom_schedule;
+    if (!schedule || typeof schedule !== 'object') return 0;
+    const key = targetMonthKey && /^\d{4}-\d{2}$/.test(targetMonthKey)
+      ? targetMonthKey
+      : format(new Date(), 'yyyy-MM');
+    return Math.max(0, +(Number(schedule[key]) || 0).toFixed(2));
+  }
   if (struct?.advance_deduction_mode === 'monthly_divide') {
     const months = Math.max(1, Number(struct?.advance_divide_months) || 1);
     return +(total / months).toFixed(2);
@@ -199,6 +229,7 @@ export function parseEmployeeSalaryStructure(emp: any): SalaryStructure {
       custom.basic !== undefined ||
       custom.overtime_rate_per_hour !== undefined ||
       custom.advance_entries !== undefined ||
+      custom.advance_custom_schedule !== undefined ||
       custom.daily_rate !== undefined ||
       custom.include_holidays_in_pay !== undefined)
   ) {
@@ -314,6 +345,7 @@ export interface CalculateSalaryParams {
   employeeShifts?: Record<string, string>; // empId -> shiftId
   shifts?: any[];        // list of shifts (to calculate start_time vs end_time)
   payrollRules?: PayrollRulesConfig | null;
+  org?: any;             // organization with attendance_roster_config & weekly_offs
   overrides?: Record<string, {
     bonus?: number;
     overtime?: number;
@@ -493,6 +525,7 @@ export function calculateEmployeeSalaryForPeriod({
   employeeShifts = {},
   shifts = [],
   payrollRules,
+  org,
   overrides = {},
 }: CalculateSalaryParams): EmployeeCalculatedSalary[] {
   const start = parseISO(startDate);
@@ -600,7 +633,9 @@ export function calculateEmployeeSalaryForPeriod({
       if (ds > todayStr) return; // Future dates are locked and never counted
       if ((empStartStr && ds < empStartStr) || (empEndStr && ds > empEndStr)) return; // Outside employee's active employment window
 
-      const isOff = weeklyOffs.includes(dayDate.getDay());
+      const isOff = org
+        ? isEmployeeScheduledOff(emp, dayDate.getDay(), ds, { ...org, weekly_offs: weeklyOffs }).isOff
+        : weeklyOffs.includes(dayDate.getDay());
       const isHoliday = !!holMap[ds];
 
       if (leaveMap[`${emp.id}|${ds}`]) {
@@ -826,7 +861,7 @@ export function calculateEmployeeSalaryForPeriod({
     const tds_deduction = Number(empOverrides.tds ?? struct.tds_amount ?? 0);
 
     // 5. Loan / Advance Deduction
-    const loan_deduction = +(Number(struct.loan_emi ?? 0) + getMonthlyAdvanceDeduction(struct)).toFixed(2);
+    const loan_deduction = +(Number(struct.loan_emi ?? 0) + getMonthlyAdvanceDeduction(struct, endDate.slice(0, 7))).toFixed(2);
 
     // 6. Other custom deductions (+ any fixed-amount late coming penalty)
     const other_deductions = +(Number(empOverrides.other_deductions ?? struct.other_deductions ?? 0) + lateDeductionAmount).toFixed(2);
@@ -1009,6 +1044,7 @@ export interface CalculateWagersParams {
   weeklyOffs?: number[];
   shifts?: any[];
   employeeShifts?: Record<string, string>;
+  org?: any;
   overrides?: Record<string, {
     rate?: number;
     overtime_rate?: number;
@@ -1027,6 +1063,7 @@ export function calculateWagerSalaryForPeriod({
   weeklyOffs = [0],
   shifts = [],
   employeeShifts = {},
+  org,
   overrides = {},
 }: CalculateWagersParams): WagerCalculatedSalary[] {
   const start = parseISO(startDate);
@@ -1125,7 +1162,9 @@ export function calculateWagerSalaryForPeriod({
       if ((empStartStr && ds < empStartStr) || (empEndStr && ds > empEndStr)) return; // Outside employee's active employment window
 
       const dayName = format(dayDate, 'EEE');
-      const isOff = weeklyOffs.includes(dayDate.getDay());
+      const isOff = org
+        ? isEmployeeScheduledOff(emp, dayDate.getDay(), ds, { ...org, weekly_offs: weeklyOffs }).isOff
+        : weeklyOffs.includes(dayDate.getDay());
       const isHoliday = !!holMap[ds];
       const log = attLogMap[`${emp.id}|${ds}`];
 
@@ -1214,7 +1253,7 @@ export function calculateWagerSalaryForPeriod({
 
     const overtimeAmount = +(totalOvertimeHours * overtimeRate).toFixed(2);
     const bonusAmount = Number(empOverride.bonus ?? 0);
-    const structAdvanceDeduction = getMonthlyAdvanceDeduction(struct);
+    const structAdvanceDeduction = getMonthlyAdvanceDeduction(struct, endDate.slice(0, 7));
     const advancesDeductions = empOverride.deductions !== undefined ? Number(empOverride.deductions) : structAdvanceDeduction;
 
     const netPayable = Math.max(0, +(baseWageAmount + overtimeAmount + bonusAmount - advancesDeductions).toFixed(2));

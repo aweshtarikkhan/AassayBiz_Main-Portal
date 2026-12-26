@@ -293,3 +293,53 @@ export function splitCompanyNameIntoTwoLines(name?: string): { line1: string; li
   const line2 = words.slice(bestIdx).join(" ");
   return { line1, line2 };
 }
+
+
+/**
+ * Filters templates strictly by paper size and business category (Retail vs Industry).
+ * Ensures Retail templates (`retail_a5`, `retail_classic`) never appear for Industry businesses.
+ */
+export function getCompatibleTemplatesForOrg<T extends { id: string }>(
+  templates: readonly T[],
+  paperSize: string,
+  isRetail: boolean
+): T[] {
+  return templates.filter((t) => {
+    if (paperSize === "a5") {
+      return isRetail
+        ? t.id === "retail_a5" || t.id === "retail_classic"
+        : t.id === "industry_a5_modern" || t.id === "industry_a5_classic";
+    }
+    if (paperSize === "a6") {
+      return isRetail
+        ? false
+        : t.id === "industry_a6_monochrome" ||
+            t.id === "industry_a6_slant" ||
+            t.id === "industry_a6_geometric";
+    }
+    if (paperSize === "pos80") {
+      return t.id === "pos_clean" || t.id === "pos_detailed";
+    }
+    if (isRetail) {
+      return (
+        t.id === "retail_a5" ||
+        t.id === "retail_classic" ||
+        t.id === "pos_clean" ||
+        t.id === "pos_detailed"
+      );
+    }
+    const isRestrictedNonA4 =
+      t.id === "retail_a5" ||
+      t.id === "retail_classic" ||
+      t.id === "industry_a5_modern" ||
+      t.id === "industry_a5_classic" ||
+      t.id === "industry_a6_monochrome" ||
+      t.id === "industry_a6_slant" ||
+      t.id === "industry_a6_geometric" ||
+      t.id === "pos_clean" ||
+      t.id === "pos_detailed";
+    if (isRestrictedNonA4) return false;
+    const rec = (t as any).recommendedPaperSize || "a4";
+    return rec === paperSize;
+  });
+}

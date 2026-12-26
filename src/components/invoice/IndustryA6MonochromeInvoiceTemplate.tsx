@@ -1,5 +1,5 @@
 import React from "react";
-import { OrgSignatureVisual, resolveOrgLogoUrl } from "./OrgBrandingHelpers";
+import { OrgSignatureVisual, resolveOrgLogoUrl, resolvePartyGst, resolveInvoiceBankDetails, PoweredByAassay } from "./OrgBrandingHelpers";
 import { resolveLineTaxRate, computeDocumentTotals } from "@/lib/invoiceCalculations";
 
 interface IndustryA6MonochromeInvoiceTemplateProps {
@@ -56,7 +56,7 @@ export function IndustryA6MonochromeInvoiceTemplate({
   const clientAddress = (parsedBillTo && typeof parsedBillTo === "object" ? [parsedBillTo.street, parsedBillTo.city, parsedBillTo.state, parsedBillTo.zip].filter(Boolean).join(", ") : null) || (invoice.clients as any)?.address || "";
   const clientCity = (parsedBillTo && typeof parsedBillTo === "object" ? parsedBillTo.city : null) || extractCity(rawBillToObj) || (invoice.clients as any)?.city || "";
   const clientState = (parsedBillTo && typeof parsedBillTo === "object" ? parsedBillTo.state : null) || (invoice.clients as any)?.state || "";
-  const clientGstin = (invoice.clients as any)?.gstin || (invoice.clients as any)?.tax_number || (invoice as any)?.client_gstin || "";
+  const clientGstin = resolvePartyGst(invoice, parsedBillTo);
 
   const referredBy = (invoice?.metadata as any)?.referred_by;
   const referredByLabel = (invoice?.metadata as any)?.referred_by_label || "Referred By";
@@ -106,16 +106,23 @@ export function IndustryA6MonochromeInvoiceTemplate({
     }
   };
 
-  const invoiceDate = formatDate(invoice.issue_date || invoice.created_at || new Date().toISOString());
-  const dueDate = formatDate(invoice.due_date);
+  const invoiceDate = formatDate(
+    type === "estimate"
+      ? invoice.estimate_date || invoice.issue_date || invoice.created_at
+      : type === "po"
+      ? invoice.po_date || invoice.issue_date || invoice.created_at
+      : type === "bill"
+      ? invoice.bill_date || invoice.issue_date || invoice.created_at
+      : invoice.issue_date || invoice.created_at || new Date().toISOString()
+  );
+  const dueDate = formatDate(type === "estimate" ? invoice.expiry_date || invoice.due_date : invoice.due_date);
 
-  // Bank Info resolution
-  const invBank = invoice?.bank_details ? (typeof invoice.bank_details === "string" ? (() => { try { return JSON.parse(invoice.bank_details); } catch { return null; } })() : invoice.bank_details) : null;
-  const orgBank = org?.bank_details ? (typeof org.bank_details === "string" ? (() => { try { return JSON.parse(org.bank_details); } catch { return null; } })() : org.bank_details) : null;
-
-  const bankName = invBank?.bank_name || orgBank?.bank_name || org?.bank_name || org?.template_bank_name || "";
-  const accNo = invBank?.bank_account_number || invBank?.account_number || invBank?.account_no || orgBank?.bank_account_number || orgBank?.account_no || orgBank?.acc_no || org?.bank_account_number || org?.bank_account_no || org?.bank_acc_number || org?.template_bank_account_no || "";
-  const ifsc = invBank?.bank_ifsc || invBank?.ifsc || orgBank?.bank_ifsc || orgBank?.ifsc || org?.bank_ifsc || org?.template_bank_ifsc || "";
+  // Bank Info resolution (single source of truth)
+  const resolvedBank = resolveInvoiceBankDetails(org, invoice);
+  const bankName = resolvedBank.bankName;
+  const accNo = resolvedBank.bankAccountNumber;
+  const ifsc = resolvedBank.bankIfsc;
+  const showBankSection = type !== "po" && resolvedBank.showBank && Boolean(bankName || accNo || ifsc);
 
   // Tax calculations
   const avgRate = lines.length > 0 ? lines[0]?.tax_rate || 18 : 18;
@@ -124,7 +131,7 @@ export function IndustryA6MonochromeInvoiceTemplate({
   const igstAmount = effectiveIsInterstate ? totalTaxAmt : 0;
 
   return (
-    <div className="w-full max-w-[105mm] mx-auto bg-white text-black p-3 font-sans text-[8px] leading-tight select-none border border-black shadow-sm print:border-none print:shadow-none print:p-0">
+    <div className="invoice-printable w-full max-w-[105mm] min-h-[148mm] flex flex-col mx-auto bg-white text-black p-3 font-sans text-[8px] leading-tight select-none border border-black shadow-sm print:border-none print:shadow-none print:p-0">
       {/* Top Header */}
       <div className="flex justify-between items-start gap-2 mb-2">
         <div className="flex-1">
@@ -132,8 +139,8 @@ export function IndustryA6MonochromeInvoiceTemplate({
             {titleText}
           </div>
           <div className="text-[7.5px] leading-snug text-neutral-800">
-            {resolveOrgLogoUrl(org) && (
-              <img src={resolveOrgLogoUrl(org)!} alt={org?.name || "Logo"} className="h-7 max-w-[90px] object-contain mb-1" />
+            {resolveOrgLogoUrl(org, invoice) && (
+              <img src={resolveOrgLogoUrl(org, invoice)!} alt={org?.name || "Logo"} className="h-7 max-w-[90px] object-contain mb-1" />
             )}
             <span className="font-bold text-black block">From:</span>
             <span className="font-black text-[9.5px] text-black uppercase tracking-tight block">{org?.name || "Business Name"}</span>
@@ -236,7 +243,10 @@ export function IndustryA6MonochromeInvoiceTemplate({
                 <tr key={idx} className="border-b border-black/20">
                   <td className="py-1 px-1 text-center font-semibold text-neutral-700 border-r border-black/20">{idx + 1}</td>
                   <td className="py-1 px-1.5 text-left font-medium text-black border-r border-black/20">
-                    <div>{l.description || l.item_name || "Item"}</div>
+                    <div>{l.name || l.items?.name || l.item?.name || l.item_name || l.description || "Item"}</div>
+                    {l.name && l.description && l.description !== l.name && (
+                      <div className="text-[6.5px] text-neutral-500 whitespace-pre-wrap">{l.description}</div>
+                    )}
                     {l.batch_number && <div className="text-[6.5px] text-neutral-500 font-mono">Batch: {l.batch_number}</div>}
                   </td>
                   <td className="py-1 px-1 text-center font-semibold border-r border-black/20">{l.quantity} {l.unit || ""}</td>
@@ -253,14 +263,18 @@ export function IndustryA6MonochromeInvoiceTemplate({
       <div className="grid grid-cols-2 gap-2 mb-2 items-start">
         {/* Bank Details */}
         <div className="text-[7px]">
-          <div className="inline-block bg-black text-white text-[7px] font-bold px-2 py-0.5 rounded-full mb-1 uppercase tracking-wider">
-            Bank Details (Optional)
-          </div>
-          <div className="space-y-0.5 pl-0.5 text-neutral-800">
-            <div className="flex gap-1"><span className="font-semibold text-neutral-600 min-w-[48px]">Bank Name :</span><span className="font-medium flex-1 truncate">{bankName || "- -"}</span></div>
-            <div className="flex gap-1"><span className="font-semibold text-neutral-600 min-w-[48px]">A/C No. :</span><span className="font-mono font-medium flex-1 truncate">{accNo || "- -"}</span></div>
-            <div className="flex gap-1"><span className="font-semibold text-neutral-600 min-w-[48px]">IFSC Code :</span><span className="font-mono font-medium flex-1 truncate">{ifsc || "- -"}</span></div>
-          </div>
+          {showBankSection && (
+            <>
+              <div className="inline-block bg-black text-white text-[7px] font-bold px-2 py-0.5 rounded-full mb-1 uppercase tracking-wider">
+                Bank Details
+              </div>
+              <div className="space-y-0.5 pl-0.5 text-neutral-800">
+                {bankName && <div className="flex gap-1"><span className="font-semibold text-neutral-600 min-w-[48px]">Bank Name :</span><span className="font-medium flex-1 truncate">{bankName}</span></div>}
+                {accNo && <div className="flex gap-1"><span className="font-semibold text-neutral-600 min-w-[48px]">A/C No. :</span><span className="font-mono font-medium flex-1 truncate">{accNo}</span></div>}
+                {ifsc && <div className="flex gap-1"><span className="font-semibold text-neutral-600 min-w-[48px]">IFSC Code :</span><span className="font-mono font-medium flex-1 truncate">{ifsc}</span></div>}
+              </div>
+            </>
+          )}
         </div>
 
         {/* Totals Table */}
@@ -364,6 +378,12 @@ export function IndustryA6MonochromeInvoiceTemplate({
             Authorised Signatory
           </div>
         </div>
+      </div>
+      <div className="mt-auto pt-2">
+        <div className="text-center text-[7px] font-bold text-neutral-700 mb-1">
+          Thank you for your business!
+        </div>
+        <PoweredByAassay compact />
       </div>
     </div>
   );

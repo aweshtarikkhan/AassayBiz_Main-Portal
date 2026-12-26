@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
+import { pickDefaultBankAccount, persistDefaultBankAccount } from "@/lib/bank-defaults";
 import { useAppStore } from "@/store/app-store";
 import { useAuth } from "@/lib/auth";
 import { PageHeader } from "@/components/shared/PageHeader";
@@ -17,12 +18,12 @@ import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@/components/ui/table";
 import {
-  Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
+  Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter,
 } from "@/components/ui/dialog";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
-import { Plus, Trash2, UserCheck, X, Loader2, Search, Shield, Settings2, Receipt, Building2, Package, User, Mail, Phone, Globe, Warehouse, ExternalLink, Bell, Landmark, CreditCard, Pencil, LogOut, Copy, Check, MapPin, Hash, Lock, FileText, Printer, Play, CheckCircle2, Layout, SlidersHorizontal } from "lucide-react";
+import { Plus, Trash2, UserCheck, X, Loader2, Search, Shield, Settings2, Receipt, Building2, Package, User, Mail, Phone, Globe, Warehouse, ExternalLink, Bell, Landmark, CreditCard, Pencil, LogOut, Copy, Check, MapPin, Hash, Lock, FileText, Printer, Play, CheckCircle2, Layout, SlidersHorizontal, AlertTriangle, Eye, EyeOff } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Switch } from "@/components/ui/switch";
@@ -69,6 +70,119 @@ export default function SettingsPage() {
   });
   const [profileSaving, setProfileSaving] = useState(false);
   const [copiedAccountId, setCopiedAccountId] = useState(false);
+
+  // Danger Zone: Delete Business / Delete Account 3-Box Verification State
+  const [deleteModalMode, setDeleteModalMode] = useState<"business" | "account" | null>(null);
+  const [confirmBusinessInput, setConfirmBusinessInput] = useState("");
+  const [confirmAccountInput, setConfirmAccountInput] = useState("");
+  const [confirmPasswordInput, setConfirmPasswordInput] = useState("");
+  const [showDeletePassword, setShowDeletePassword] = useState(false);
+  const [isDeletingEntity, setIsDeletingEntity] = useState(false);
+  const [copiedDeleteField, setCopiedDeleteField] = useState<"business" | "account" | null>(null);
+
+  const expectedBusinessName = (org?.name || orgForm.name || "My Business").trim();
+  const expectedAccountName = (
+    `${profileForm.first_name || profile?.first_name || ""} ${profileForm.last_name || profile?.last_name || ""}`.trim() ||
+    user?.email ||
+    "Account"
+  ).trim();
+
+  const openDeleteModal = (mode: "business" | "account") => {
+    setConfirmBusinessInput("");
+    setConfirmAccountInput("");
+    setConfirmPasswordInput("");
+    setShowDeletePassword(false);
+    setCopiedDeleteField(null);
+    setDeleteModalMode(mode);
+  };
+
+  const handleCopyDeleteField = async (field: "business" | "account", text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedDeleteField(field);
+      setTimeout(() => setCopiedDeleteField((prev) => (prev === field ? null : prev)), 2000);
+    } catch {
+      toast({ title: "Copy failed", description: "Please select and copy the text manually.", variant: "destructive" });
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteModalMode || !user?.email) return;
+    if (confirmBusinessInput.trim() !== expectedBusinessName) {
+      toast({ title: "Business name mismatch", description: "Please type the exact Business Name.", variant: "destructive" });
+      return;
+    }
+    if (confirmAccountInput.trim() !== expectedAccountName) {
+      toast({ title: "Account name mismatch", description: "Please type the exact Account Name.", variant: "destructive" });
+      return;
+    }
+    if (!confirmPasswordInput) {
+      toast({ title: "Password required", description: "Please enter your account password.", variant: "destructive" });
+      return;
+    }
+
+    setIsDeletingEntity(true);
+    try {
+      // 1. Verify current user's account password first
+      const { error: authErr } = await supabase.auth.signInWithPassword({
+        email: user.email,
+        password: confirmPasswordInput,
+      });
+      if (authErr) {
+        throw new Error("Incorrect account password. Please try again.");
+      }
+
+      if (deleteModalMode === "business") {
+        if (!org?.id) throw new Error("No active business selected.");
+        const { error: rpcErr } = await (supabase as any).rpc("delete_my_organization", {
+          p_org_id: org.id,
+        });
+        if (rpcErr) throw rpcErr;
+
+        toast({
+          title: "Business Deleted",
+          description: `"${expectedBusinessName}" has been permanently deleted. Your login account remains active.`,
+        });
+        setDeleteModalMode(null);
+
+        // Switch to another owned business if available, else go to onboarding
+        const { data: remainingOrgs } = await supabase
+          .from("organizations")
+          .select("*")
+          .eq("owner_id", user.id)
+          .limit(1);
+
+        if (remainingOrgs && remainingOrgs.length > 0) {
+          setOrganization(remainingOrgs[0] as any);
+          navigate("/dashboard");
+          window.location.reload();
+        } else {
+          setOrganization(null);
+          navigate("/onboarding");
+        }
+      } else {
+        const { error: rpcErr } = await (supabase as any).rpc("delete_my_user_account_full");
+        if (rpcErr) throw rpcErr;
+
+        toast({
+          title: "Account Permanently Deleted",
+          description: "Your account and all associated businesses have been deleted from the database.",
+        });
+        setDeleteModalMode(null);
+        setOrganization(null);
+        await signOut();
+        navigate("/login");
+      }
+    } catch (err: any) {
+      toast({
+        title: deleteModalMode === "business" ? "Failed to Delete Business" : "Failed to Delete Account",
+        description: err?.message || "Something went wrong.",
+        variant: "destructive",
+      });
+    } finally {
+      setIsDeletingEntity(false);
+    }
+  };
 
   // Org form
   const [orgForm, setOrgForm] = useState({
@@ -546,40 +660,19 @@ export default function SettingsPage() {
   const handleSetDefaultBank = async (account: any) => {
     if (!org?.id) return;
     try {
-      let notesData: any = {};
-      try {
-        if (account.notes) notesData = JSON.parse(account.notes);
-      } catch (e) {}
-
-      const updatedPrefs = {
-        ...(orgForm.invoice_preferences || {}),
-        default_bank_account_id: account.id,
-      };
-
-      setOrgForm(prev => ({
-        ...prev,
-        invoice_preferences: updatedPrefs,
-      }));
-
-      const orgUpdate: any = {
-        invoice_preferences: updatedPrefs,
-        bank_name: account.bank_name || "",
-        bank_account_name: account.name || notesData.account_holder_name || "",
-        bank_account_number: account.account_number || "",
-        bank_ifsc: account.ifsc || "",
-        bank_branch: notesData.branch || "",
-        upi_id: account.upi_id || org.upi_id || "",
-        bank_details_enabled: true,
-      };
-
-      const { error } = await supabase.from("organizations").update(orgUpdate).eq("id", org.id);
-      if (error) throw error;
-
-      setOrganization({
-        ...org,
-        ...orgUpdate,
-      } as any);
-
+      const result = await persistDefaultBankAccount({ ...org, invoice_preferences: orgForm.invoice_preferences }, setOrganization, account);
+      if (result) {
+        setOrgForm(prev => ({
+          ...prev,
+          invoice_preferences: result.orgUpdate.invoice_preferences,
+          bank_name: result.orgUpdate.bank_name || "",
+          bank_account_name: result.orgUpdate.bank_account_name || "",
+          bank_account_number: result.orgUpdate.bank_account_number || "",
+          bank_ifsc: result.orgUpdate.bank_ifsc || "",
+          bank_branch: result.orgUpdate.bank_branch || "",
+          upi_id: result.orgUpdate.upi_id || "",
+        }));
+      }
       toast({
         title: "Default Bank Account Set ★",
         description: `${account.bank_name || "Account"} is now your default primary bank account for billing.`,
@@ -594,6 +687,14 @@ export default function SettingsPage() {
       ...(orgForm.invoice_preferences || {}),
       [key]: val,
     };
+    const orgUpdate: any = { invoice_preferences: nextPrefs };
+    if (key === "pdf_show_bank_details") {
+      if (val) nextPrefs.show_bank_details = true;
+      orgUpdate.bank_details_enabled = val;
+    } else if (key === "show_bank_details") {
+      nextPrefs.pdf_show_bank_details = val;
+      orgUpdate.bank_details_enabled = val;
+    }
     // 1. Immediately update form state so switch visually reflects change
     setOrgForm((prev) => ({
       ...prev,
@@ -604,14 +705,14 @@ export default function SettingsPage() {
     if (org?.id) {
       setOrganization({
         ...org,
-        invoice_preferences: nextPrefs,
+        ...orgUpdate,
       } as any);
 
       // 3. Immediately save to Supabase
       try {
         const { error } = await supabase
           .from("organizations")
-          .update({ invoice_preferences: nextPrefs })
+          .update(orgUpdate)
           .eq("id", org.id);
         if (error) {
           console.error("Failed to auto-save preference:", error);
@@ -800,6 +901,23 @@ export default function SettingsPage() {
   const deleteBankAccount = async (id: string) => {
     if (!confirm("Are you sure you want to delete this bank account?")) return;
     await supabase.from("bank_accounts").delete().eq("id", id);
+    const remaining = bankAccounts.filter((a) => a.id !== id);
+    if (org?.id && orgForm.invoice_preferences?.default_bank_account_id === id) {
+      const nextDefault = pickDefaultBankAccount(remaining, { ...org, bank_account_number: "", invoice_preferences: { ...orgForm.invoice_preferences, default_bank_account_id: "" } });
+      const result = await persistDefaultBankAccount({ ...org, invoice_preferences: orgForm.invoice_preferences }, setOrganization, nextDefault).catch(() => null);
+      if (result) {
+        setOrgForm((prev) => ({
+          ...prev,
+          invoice_preferences: result.orgUpdate.invoice_preferences,
+          bank_name: result.orgUpdate.bank_name || "",
+          bank_account_name: result.orgUpdate.bank_account_name || "",
+          bank_account_number: result.orgUpdate.bank_account_number || "",
+          bank_ifsc: result.orgUpdate.bank_ifsc || "",
+          bank_branch: result.orgUpdate.bank_branch || "",
+          upi_id: result.orgUpdate.upi_id || "",
+        }));
+      }
+    }
     fetchBankAccounts();
     toast({ title: "Bank account deleted" });
   };
@@ -829,18 +947,46 @@ export default function SettingsPage() {
     };
 
     let err;
+    let savedRow: any = null;
     if (editBankId) {
-      const { error } = await supabase.from("bank_accounts").update(payload).eq("id", editBankId);
+      const { data, error } = await supabase.from("bank_accounts").update(payload).eq("id", editBankId).select().single();
       err = error;
+      savedRow = data;
     } else {
-      const { error } = await supabase.from("bank_accounts").insert(payload);
+      const { data, error } = await supabase.from("bank_accounts").insert(payload).select().single();
       err = error;
+      savedRow = data;
     }
 
     setBankSaving(false);
     if (err) {
       toast({ title: "Error", description: err.message, variant: "destructive" });
     } else {
+      const currentDefaultId = orgForm.invoice_preferences?.default_bank_account_id;
+      const nonCashCount = bankAccounts.filter((a) => String(a.account_type || "").toLowerCase() !== "cash").length;
+      const shouldSyncDefault =
+        savedRow &&
+        ((editBankId && currentDefaultId === editBankId) ||
+          (!editBankId && (!currentDefaultId || nonCashCount === 0)));
+      if (shouldSyncDefault) {
+        const result = await persistDefaultBankAccount(
+          { ...org, invoice_preferences: orgForm.invoice_preferences },
+          setOrganization,
+          savedRow
+        ).catch(() => null);
+        if (result) {
+          setOrgForm((prev) => ({
+            ...prev,
+            invoice_preferences: result.orgUpdate.invoice_preferences,
+            bank_name: result.orgUpdate.bank_name || "",
+            bank_account_name: result.orgUpdate.bank_account_name || "",
+            bank_account_number: result.orgUpdate.bank_account_number || "",
+            bank_ifsc: result.orgUpdate.bank_ifsc || "",
+            bank_branch: result.orgUpdate.bank_branch || "",
+            upi_id: result.orgUpdate.upi_id || "",
+          }));
+        }
+      }
       setBankDialogOpen(false);
       setEditBankId(null);
       setBankForm({ bank_name: "", account_holder_name: "", account_number: "", ifsc: "", branch: "", upi_id: "" });
@@ -1311,6 +1457,62 @@ export default function SettingsPage() {
               </Button>
             </CardContent>
           </Card>
+
+          {/* Danger Zone: Delete Business & Delete Account */}
+          <Card className="border-red-300 dark:border-red-900/70 bg-red-50/30 dark:bg-red-950/10">
+            <CardHeader className="pb-3">
+              <CardTitle className="text-base flex items-center gap-2 text-red-700 dark:text-red-400">
+                <AlertTriangle className="h-5 w-5" /> Danger Zone
+              </CardTitle>
+              <CardDescription className="text-red-700/80 dark:text-red-300/80">
+                Irreversible destructive actions. Deleting a business removes only that business; deleting your account removes your entire login and all owned businesses from the database.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4 pt-1">
+              {/* Option 1: Delete Current Business Only */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl border border-red-200 dark:border-red-900/60 bg-white dark:bg-slate-950">
+                <div className="space-y-0.5">
+                  <p className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                    Delete Business ({expectedBusinessName})
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    Permanently delete only this business and its invoices, staff, and records. Your account ({user?.email}) will remain active.
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => openDeleteModal("business")}
+                  disabled={!org?.id}
+                  className="border-red-300 text-red-700 hover:bg-red-600 hover:text-white hover:border-red-600 gap-1.5 font-semibold shrink-0"
+                >
+                  <Trash2 className="h-4 w-4" />
+                  Delete Business
+                </Button>
+              </div>
+
+              {/* Option 2: Delete Entire Account */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl border border-red-300 dark:border-red-900 bg-white dark:bg-slate-950">
+                <div className="space-y-0.5">
+                  <p className="text-sm font-bold text-red-700 dark:text-red-400">
+                    Delete Account Permanently ({expectedAccountName})
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    Permanently delete your entire account, profile, login credentials, and all businesses you own from the database.
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  variant="destructive"
+                  onClick={() => openDeleteModal("account")}
+                  className="gap-1.5 font-semibold shrink-0"
+                >
+                  <Trash2 className="h-4 w-4" />
+                  Delete Account
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
         </TabsContent>
 
         <TabsContent value="invoices" className="space-y-6 mt-4">
@@ -1631,9 +1833,7 @@ export default function SettingsPage() {
                           if (account.notes) notesData = JSON.parse(account.notes);
                         } catch (e) {}
                         
-                        const isDefault = (orgForm.invoice_preferences?.default_bank_account_id === account.id) ||
-                          (!orgForm.invoice_preferences?.default_bank_account_id && orgForm.bank_name && account.account_number === org.bank_account_number) ||
-                          (bankAccounts.length === 1);
+                        const isDefault = pickDefaultBankAccount(bankAccounts, { ...org, ...orgForm })?.id === account.id;
 
                         return (
                           <div key={account.id} className={`p-4 rounded-xl border relative transition-all ${isDefault ? 'bg-blue-50/50 dark:bg-blue-950/20 border-blue-300 dark:border-blue-700 shadow-xs' : 'bg-slate-50 dark:bg-slate-900 border-border'}`}>
@@ -2360,6 +2560,150 @@ export default function SettingsPage() {
           toast({ title: "Warehouse added successfully" });
         }}
       />
+      {/* Supabase / Vercel Style 3-Box Delete Confirmation Modal */}
+      <Dialog open={!!deleteModalMode} onOpenChange={(open) => !open && !isDeletingEntity && setDeleteModalMode(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-red-700 dark:text-red-400">
+              <AlertTriangle className="h-5 w-5 shrink-0" />
+              {deleteModalMode === "business"
+                ? `Delete Business`
+                : `Delete Entire Account`}
+            </DialogTitle>
+            <DialogDescription className="text-xs pt-1">
+              {deleteModalMode === "business" ? (
+                <>
+                  This will permanently delete only the business <strong className="text-foreground">{expectedBusinessName}</strong> and all of its data. Your login account (<strong className="text-foreground">{user?.email}</strong>) will remain safe.
+                </>
+              ) : (
+                <>
+                  This will permanently delete your entire account (<strong className="text-foreground">{user?.email}</strong>), profile, and <strong className="text-red-700">all businesses you own</strong> from the database. This cannot be undone.
+                </>
+              )}
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 py-2">
+            {/* Box 1: Business Name */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <Label className="text-xs font-semibold">
+                  1. Enter Business Name to confirm
+                </Label>
+                <button
+                  type="button"
+                  onClick={() => handleCopyDeleteField("business", expectedBusinessName)}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border text-[11px] font-mono font-semibold text-slate-800 dark:text-slate-200 select-all cursor-pointer"
+                  title="Click to copy Business Name"
+                >
+                  <span className="truncate max-w-[180px]">{expectedBusinessName}</span>
+                  {copiedDeleteField === "business" ? (
+                    <Check className="h-3 w-3 text-emerald-600 shrink-0" />
+                  ) : (
+                    <Copy className="h-3 w-3 text-slate-500 shrink-0" />
+                  )}
+                </button>
+              </div>
+              <Input
+                value={confirmBusinessInput}
+                onChange={(e) => setConfirmBusinessInput(e.target.value)}
+                placeholder={expectedBusinessName}
+                className="h-9 text-xs font-mono"
+                autoComplete="off"
+              />
+            </div>
+
+            {/* Box 2: Account Name */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <Label className="text-xs font-semibold">
+                  2. Enter Account Name to confirm
+                </Label>
+                <button
+                  type="button"
+                  onClick={() => handleCopyDeleteField("account", expectedAccountName)}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border text-[11px] font-mono font-semibold text-slate-800 dark:text-slate-200 select-all cursor-pointer"
+                  title="Click to copy Account Name"
+                >
+                  <span className="truncate max-w-[180px]">{expectedAccountName}</span>
+                  {copiedDeleteField === "account" ? (
+                    <Check className="h-3 w-3 text-emerald-600 shrink-0" />
+                  ) : (
+                    <Copy className="h-3 w-3 text-slate-500 shrink-0" />
+                  )}
+                </button>
+              </div>
+              <Input
+                value={confirmAccountInput}
+                onChange={(e) => setConfirmAccountInput(e.target.value)}
+                placeholder={expectedAccountName}
+                className="h-9 text-xs font-mono"
+                autoComplete="off"
+              />
+            </div>
+
+            {/* Box 3: Account Password */}
+            <div className="space-y-1.5">
+              <Label className="text-xs font-semibold">
+                3. Enter your Account Password
+              </Label>
+              <div className="relative">
+                <Input
+                  type={showDeletePassword ? "text" : "password"}
+                  value={confirmPasswordInput}
+                  onChange={(e) => setConfirmPasswordInput(e.target.value)}
+                  placeholder="Enter your account password"
+                  className="h-9 text-xs pr-9"
+                  autoComplete="current-password"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowDeletePassword((v) => !v)}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                  tabIndex={-1}
+                >
+                  {showDeletePassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <DialogFooter className="gap-2 sm:gap-0">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setDeleteModalMode(null)}
+              disabled={isDeletingEntity}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={handleConfirmDelete}
+              disabled={
+                isDeletingEntity ||
+                confirmBusinessInput.trim() !== expectedBusinessName ||
+                confirmAccountInput.trim() !== expectedAccountName ||
+                confirmPasswordInput.length === 0
+              }
+              className="gap-1.5 font-semibold"
+            >
+              {isDeletingEntity ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Deleting...
+                </>
+              ) : deleteModalMode === "business" ? (
+                "Permanently Delete Business"
+              ) : (
+                "Permanently Delete Account"
+              )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       <PlanSelectorModal 
         open={showUpgradeModal} 
         onClose={() => setShowUpgradeModal(false)} 

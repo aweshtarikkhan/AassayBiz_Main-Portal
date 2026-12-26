@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { postInvoiceJournal } from "@/lib/accounting";
+import { pickDefaultBankAccount, mapBankAccountToFields, persistDefaultBankAccount, persistBankTogglePrefs } from "@/lib/bank-defaults";
 import { useAppStore } from "@/store/app-store";
 import { useSubscription } from "@/hooks/use-subscription";
 import { hasUnlimitedInvoices, normalizePlanKey, canSendDirectEmailOrWhatsApp } from "@/lib/subscription";
@@ -596,6 +597,7 @@ export default function InvoiceBuilderPage() {
   const [searchParams] = useSearchParams();
   const duplicateId = searchParams.get("duplicate");
   const org = useAppStore((s) => s.organization);
+  const setOrganization = useAppStore((s) => s.setOrganization);
   const userRole = useAppStore((s) => s.userRole);
   const hasGst = Boolean((org?.gst_number?.trim() || (org as any)?.tax_number?.trim()) || (org as any)?.gst_enabled);
   const { toast } = useToast();
@@ -625,6 +627,8 @@ export default function InvoiceBuilderPage() {
 
   const [clientId, setClientId] = useState("");
   const [clientAdvanceCredit, setClientAdvanceCredit] = useState(0);
+  const [clientAdvances, setClientAdvances] = useState<any[]>([]);
+  const [useAdvanceCredit, setUseAdvanceCredit] = useState(false);
   const [clientSearch, setClientSearch] = useState("");
   const [clientDropdownOpen, setClientDropdownOpen] = useState(false);
   const [addClientOpen, setAddClientOpen] = useState(false);
@@ -694,7 +698,7 @@ export default function InvoiceBuilderPage() {
 
   const [prefShowTerms, setPrefShowTerms] = useState<boolean>(initialPrefs.show_terms !== false);
   const [prefShowNotes, setPrefShowNotes] = useState<boolean>(initialPrefs.show_notes !== false);
-  const [prefShowBankDetails, setPrefShowBankDetails] = useState<boolean>(isRetail ? false : initialPrefs.show_bank_details !== false);
+  const [prefShowBankDetails, setPrefShowBankDetails] = useState<boolean>(initialPrefs.show_bank_details !== false && (org as any)?.bank_details_enabled !== false);
   const [prefShowCompliance, setPrefShowCompliance] = useState<boolean>(isRetail ? false : initialPrefs.show_compliance !== false);
   const [prefShowBatchNo, setPrefShowBatchNo] = useState<boolean>(initialPrefs.show_batch_no !== false);
   const [showBatchNo, setShowBatchNo] = useState<boolean>(initialPrefs.pdf_show_batch_no !== false);
@@ -702,7 +706,7 @@ export default function InvoiceBuilderPage() {
   const [deductStock, setDeductStock] = useState(true);
   const [prevDeductStock, setPrevDeductStock] = useState(true);
   const [amountPaid, setAmountPaid] = useState(0);
-  const [paymentMode, setPaymentMode] = useState<string>("cash");
+  const [paymentMode, setPaymentMode] = useState<string>(() => isRetail ? "cash" : "unpaid");
   const [paymentDate, setPaymentDate] = useState<string>(() => new Date().toISOString().split("T")[0]);
   const [paymentRef, setPaymentRef] = useState<string>("");
   const [paymentNotes, setPaymentNotes] = useState<string>("");
@@ -862,6 +866,7 @@ export default function InvoiceBuilderPage() {
           ? Number(freshOrg.payment_terms) 
           : (org?.payment_terms !== undefined && org?.payment_terms !== null ? Number(org.payment_terms) : 30));
         setPaymentTerms(rawTerms);
+        if (!isRetail) setPaymentMode("unpaid");
         setNotes(freshOrg?.default_notes || org.default_notes || "");
         setTerms(freshOrg?.default_terms || org.default_terms || "");
 
@@ -870,15 +875,16 @@ export default function InvoiceBuilderPage() {
           // Builder input sections
           if (effectivePrefs.show_terms !== undefined) setPrefShowTerms(effectivePrefs.show_terms !== false);
           if (effectivePrefs.show_notes !== undefined) setPrefShowNotes(effectivePrefs.show_notes !== false);
-          if (effectivePrefs.show_bank_details !== undefined) setPrefShowBankDetails(isRetail ? false : effectivePrefs.show_bank_details !== false);
+          if (effectivePrefs.show_bank_details !== undefined) setPrefShowBankDetails(effectivePrefs.show_bank_details !== false);
           if (effectivePrefs.show_compliance !== undefined) setPrefShowCompliance(isRetail ? false : effectivePrefs.show_compliance !== false);
           if (effectivePrefs.show_batch_no !== undefined) setPrefShowBatchNo(effectivePrefs.show_batch_no !== false);
           if (effectivePrefs.pdf_show_batch_no !== undefined) setShowBatchNo(effectivePrefs.pdf_show_batch_no !== false);
 
-          // PDF document display defaults
+          // PDF document display defaults (follow exact Settings toggle)
           if (effectivePrefs.pdf_show_bank_details !== undefined) {
-            setShowBankDetails(isRetail ? false : effectivePrefs.pdf_show_bank_details !== false);
-            setIncludeBankDetails(isRetail ? false : effectivePrefs.pdf_show_bank_details !== false);
+            const pdfBankOn = effectivePrefs.pdf_show_bank_details !== false;
+            setShowBankDetails(pdfBankOn);
+            setIncludeBankDetails(pdfBankOn);
           }
           if (effectivePrefs.pdf_show_terms !== undefined) setShowTerms(effectivePrefs.pdf_show_terms !== false);
           if (effectivePrefs.pdf_show_notes !== undefined) setShowNotes(effectivePrefs.pdf_show_notes !== false);
@@ -896,22 +902,20 @@ export default function InvoiceBuilderPage() {
           setShowTerms(false);
         }
 
-        // Auto-select Default / Primary Bank Account
-        const defaultBankId = effectivePrefs?.default_bank_account_id;
-        const targetAcc = (allBankAccounts || []).find((a: any) => a.id === defaultBankId) ||
-          (allBankAccounts || []).find((a: any) => a.account_number === freshOrg?.bank_account_number) ||
-          ((allBankAccounts || [])[0]);
+        // Auto-select Default / Primary Bank Account (exact match with Settings > Invoices)
+        const targetAcc = pickDefaultBankAccount(allBankAccounts, { ...org, ...(freshOrg || {}), invoice_preferences: effectivePrefs });
 
         if (targetAcc) {
+          const fields = mapBankAccountToFields(targetAcc, freshOrg?.name || org.name || "");
           setSelectedBankAccountId(targetAcc.id);
-          const parsedNotes = targetAcc.notes ? (() => { try { return JSON.parse(targetAcc.notes); } catch { return {}; } })() : {};
-          setBankName(targetAcc.bank_name || "");
-          setBankAccountName(parsedNotes.account_holder_name || targetAcc.name || freshOrg?.name || org.name || "");
-          setBankAccountNumber(targetAcc.account_number || "");
-          setBankIfsc(targetAcc.ifsc || "");
-          setBankBranch(parsedNotes.branch || "");
-          setBankUpiId(targetAcc.upi_id || freshOrg?.upi_id || org.upi_id || "");
-          const shouldPrintBank = effectivePrefs?.pdf_show_bank_details !== false && effectivePrefs?.show_bank_details !== false;
+          setBankName(fields.bankName);
+          setBankAccountName(fields.bankAccountName);
+          setBankAccountNumber(fields.bankAccountNumber);
+          setBankIfsc(fields.bankIfsc);
+          setBankBranch(fields.bankBranch);
+          setBankUpiId(fields.bankUpiId);
+          const shouldPrintBank = freshOrg?.bank_details_enabled !== false && effectivePrefs?.pdf_show_bank_details !== false && effectivePrefs?.show_bank_details !== false;
+          setPrefShowBankDetails(effectivePrefs?.show_bank_details !== false && freshOrg?.bank_details_enabled !== false);
           setIncludeBankDetails(shouldPrintBank);
           setShowBankDetails(shouldPrintBank);
         } else if (freshOrg && (freshOrg.bank_name || freshOrg.bank_account_number)) {
@@ -929,6 +933,18 @@ export default function InvoiceBuilderPage() {
     };
     fetchData();
   }, [org?.id, id, duplicateId]);
+
+  // Ensure dropdown stays synced with the loaded bank account on edit/duplicate even if accounts load after invoice
+  useEffect(() => {
+    if (selectedBankAccountId || savedBankAccounts.length === 0) return;
+    if (!bankAccountNumber && !bankName) return;
+    const matched = savedBankAccounts.find((a: any) =>
+      (bankAccountNumber && a.account_number === bankAccountNumber) ||
+      (bankIfsc && a.ifsc && a.ifsc.toLowerCase() === bankIfsc.toLowerCase()) ||
+      (bankName && a.bank_name === bankName)
+    );
+    if (matched) setSelectedBankAccountId(matched.id);
+  }, [savedBankAccounts, selectedBankAccountId, bankAccountNumber, bankIfsc, bankName]);
 
   // Update due date when issue date or payment terms change
   useEffect(() => {
@@ -1075,22 +1091,49 @@ export default function InvoiceBuilderPage() {
       setPaymentMode(duplicateId ? "cash" : loadedPayMode);
 
       if (inv.bank_details && typeof inv.bank_details === "object") {
-        setIncludeBankDetails(!!inv.bank_details.enabled);
+        const invBankOn = (inv.metadata as any)?.show_bank_details !== false && !!inv.bank_details.enabled;
+        setIncludeBankDetails(invBankOn);
+        setShowBankDetails(invBankOn);
+        setPrefShowBankDetails(invBankOn);
         setBankName(inv.bank_details.bank_name || "");
         setBankAccountName(inv.bank_details.bank_account_name || "");
         setBankAccountNumber(inv.bank_details.bank_account_number || "");
         setBankIfsc(inv.bank_details.bank_ifsc || "");
         setBankBranch(inv.bank_details.bank_branch || "");
         setBankUpiId(inv.bank_details.bank_upi_id || "");
+        if (savedBankAccounts.length > 0 && (inv.bank_details.bank_account_number || inv.bank_details.bank_name)) {
+          const matched = savedBankAccounts.find((a: any) =>
+            (inv.bank_details.bank_account_number && a.account_number === inv.bank_details.bank_account_number) ||
+            (inv.bank_details.bank_ifsc && a.ifsc && a.ifsc.toLowerCase() === String(inv.bank_details.bank_ifsc).toLowerCase()) ||
+            (inv.bank_details.bank_name && a.bank_name === inv.bank_details.bank_name)
+          );
+          if (matched) setSelectedBankAccountId(matched.id);
+        }
       } else if (org) {
-        if ((org as any).bank_name || (org as any).bank_account_number) {
-          setIncludeBankDetails((org as any).bank_details_enabled !== false);
+        const legacyDefault = pickDefaultBankAccount(savedBankAccounts, org);
+        const legacyOn = (org as any).bank_details_enabled !== false && (inv.metadata as any)?.show_bank_details !== false;
+        if (legacyDefault) {
+          const fields = mapBankAccountToFields(legacyDefault, org.name || "");
+          setSelectedBankAccountId(legacyDefault.id);
+          setIncludeBankDetails(legacyOn);
+          setShowBankDetails(legacyOn);
+          setPrefShowBankDetails(legacyOn);
+          setBankName(fields.bankName);
+          setBankAccountName(fields.bankAccountName);
+          setBankAccountNumber(fields.bankAccountNumber);
+          setBankIfsc(fields.bankIfsc);
+          setBankBranch(fields.bankBranch);
+          setBankUpiId(fields.bankUpiId);
+        } else if ((org as any).bank_name || (org as any).bank_account_number) {
+          setIncludeBankDetails(legacyOn);
+          setShowBankDetails(legacyOn);
+          setPrefShowBankDetails(legacyOn);
           setBankName((org as any).bank_name || "");
           setBankAccountName((org as any).bank_account_name || org.name || "");
           setBankAccountNumber((org as any).bank_account_number || "");
           setBankIfsc((org as any).bank_ifsc || "");
           setBankBranch((org as any).bank_branch || "");
-          setBankUpiId(org.upi_id || "");
+          setBankUpiId((org as any).upi_id || "");
         }
       }
 
@@ -1142,9 +1185,11 @@ export default function InvoiceBuilderPage() {
 
   // Fetch client pending invoices when client changes
   useEffect(() => {
+    setUseAdvanceCredit(false);
     if (!clientId || !org?.id) {
       setClientInvoices([]);
       setClientAdvanceCredit(0);
+      setClientAdvances([]);
       return;
     }
     const fetchClientInvoices = async () => {
@@ -1158,10 +1203,11 @@ export default function InvoiceBuilderPage() {
           .neq("status", "draft"),
         supabase
           .from("payments")
-          .select("amount, payment_number")
+          .select("id, amount, payment_number, payment_date")
           .eq("org_id", org.id)
           .eq("client_id", clientId)
-          .is("invoice_id", null),
+          .is("invoice_id", null)
+          .order("payment_date", { ascending: true }),
         supabase
           .from("payments")
           .select("amount, reference_number")
@@ -1180,13 +1226,18 @@ export default function InvoiceBuilderPage() {
         }
       });
       let totalAdv = 0;
+      const advList: any[] = [];
       (advRes.data || []).forEach((a: any) => {
         const ref = (a.payment_number || "").trim();
         const used = usedMap[ref] || 0;
         const rem = Math.max(0, Number(a.amount || 0) - used);
-        totalAdv += rem;
+        if (rem > 0.001) {
+          advList.push({ ...a, availableAmount: rem });
+          totalAdv += rem;
+        }
       });
       setClientAdvanceCredit(totalAdv);
+      setClientAdvances(advList);
     };
     fetchClientInvoices();
   }, [clientId, org?.id]);
@@ -1215,13 +1266,12 @@ export default function InvoiceBuilderPage() {
 
 
   // Totals & Discount Pre-computation
-  const rawSubtotal = lines.reduce((s, l) => s + ((Number(l.quantity) || 0) * (Number(l.rate) || 0)), 0);
-  const itemLevelDiscountTotal = lines.reduce((s, l) => {
+  const subtotal = lines.reduce((s, l) => {
     const lineAmt = (Number(l.quantity) || 0) * (Number(l.rate) || 0);
     const d = Math.max(0, Number(l.discount) || 0);
-    return s + (l.discount_type === "percentage" ? lineAmt * (d / 100) : d);
+    const itemDisc = l.discount_type === "percentage" ? lineAmt * (d / 100) : d;
+    return s + Math.max(0, lineAmt - itemDisc);
   }, 0);
-  const subtotal = Math.max(0, rawSubtotal - itemLevelDiscountTotal);
   const cleanDiscount = Math.max(0, Number(discount) || 0);
   const totalDiscount = Math.min(
     subtotal,
@@ -1304,8 +1354,8 @@ export default function InvoiceBuilderPage() {
 
   const cleanTdsTcsRate = Math.max(0, parseFloat(String(tdsTcsRate)) || 0);
   const isTds = Boolean(tdsTcsApplicable && tdsTcsType === "tds" && cleanTdsTcsRate > 0);
-  const tdsFactor = isTds ? (1 - cleanTdsTcsRate / 100) : 1;
-  const effectiveLineRatio = discountRatio * tdsFactor;
+  // Under Indian GST law, GST is computed on taxable value BEFORE TDS deduction
+  const effectiveLineRatio = discountRatio;
 
   // Calculate item-wise totals
   const calculatedLines = lines.map(line => calculateLine(line, effectiveLineRatio));
@@ -1316,9 +1366,10 @@ export default function InvoiceBuilderPage() {
   let maxTaxRate = 0;
   calculatedLines.forEach(line => {
     if (line.tax_id && line.tax_amount > 0) {
+      const slab = INDIAN_GST_SLABS.find(s => s.id === line.tax_id);
       const tax = taxRates.find((t: any) => t.id === line.tax_id);
-      if (tax) {
-        const rate = Number(tax.rate);
+      const rate = slab ? slab.rate : (tax ? Number(tax.rate) : 0);
+      if (rate > 0) {
         if (rate > maxTaxRate) maxTaxRate = rate;
         if (isInterstate) {
           const key = `IGST_${rate}`;
@@ -1341,7 +1392,7 @@ export default function InvoiceBuilderPage() {
   const baseAmountBeforeTds = discountedSubtotal + cleanExpenses + cleanShipping;
 
   if (maxTaxRate > 0 && (cleanShipping > 0 || cleanExpenses > 0)) {
-    const extraTaxBase = (cleanShipping + cleanExpenses) * tdsFactor; 
+    const extraTaxBase = cleanShipping + cleanExpenses;
     const extraTaxAmount = extraTaxBase * (maxTaxRate / 100);
     if (extraTaxAmount > 0) {
       if (isInterstate) {
@@ -1362,31 +1413,31 @@ export default function InvoiceBuilderPage() {
   const taxBreakdown = Object.values(taxBreakdownMap);
   const totalTax = taxBreakdown.reduce((s, t) => s + t.amount, 0);
 
-  // TDS (Tax Deducted at Source): calculated BEFORE GST on Base Value and DEDUCTED (-)
+  // TDS (Tax Deducted at Source): calculated on Base Taxable Value and deducted from Total Payable without reducing GST
   const tdsAmount = isTds ? (baseAmountBeforeTds * cleanTdsTcsRate) / 100 : 0;
 
-  // Taxable Amount (Net Basic Value after Discount and TDS)
-  const taxableAmount = Math.max(0, baseAmountBeforeTds - tdsAmount);
+  // Taxable Amount (Base Value after Discount, Shipping & Expenses — before TDS)
+  const taxableAmount = Math.max(0, baseAmountBeforeTds);
 
-  // Total with GST (Net Taxable Amount + GST)
+  // Total with GST (Taxable Amount + GST)
   const totalWithGst = taxableAmount + (hasGst ? totalTax : 0);
 
-  // TCS (Tax Collected at Source): calculated AFTER GST on Total Value with GST (Net Taxable Amount + GST) and ADDED (+)
+  // TCS (Tax Collected at Source): calculated AFTER GST on Total Value with GST and ADDED (+)
   const tcsAmount = (tdsTcsApplicable && tdsTcsType === "tcs")
     ? (totalWithGst * cleanTdsTcsRate) / 100
     : 0;
 
   const tdsTcsAmount = tdsTcsType === "tds" ? tdsAmount : tcsAmount;
 
-  // Since TDS was already deducted to arrive at taxableAmount, totalWithGst already includes the TDS deduction
-  const baseTotalBeforeRoundOff = totalWithGst + tcsAmount + (autoRoundOff ? 0 : adjustment);
+  const netPayableBeforeRoundOff = Math.max(0, totalWithGst + tcsAmount - tdsAmount);
+  const baseTotalBeforeRoundOff = netPayableBeforeRoundOff + (autoRoundOff ? 0 : adjustment);
   let total = baseTotalBeforeRoundOff;
   let finalAdjustment = autoRoundOff ? 0 : adjustment;
   let finalAdjustmentName = autoRoundOff ? "Round Off" : adjustmentName;
 
   if (autoRoundOff) {
     const roundedTotal = Math.round(baseTotalBeforeRoundOff);
-    finalAdjustment = Number((roundedTotal - (totalWithGst + tcsAmount)).toFixed(2));
+    finalAdjustment = Number((roundedTotal - netPayableBeforeRoundOff).toFixed(2));
     total = roundedTotal;
   }
 
@@ -1434,15 +1485,21 @@ export default function InvoiceBuilderPage() {
     }
     const acc = savedBankAccounts.find(a => a.id === accountId);
     if (acc) {
+      const fields = mapBankAccountToFields(acc, org?.name || "");
       setSelectedBankAccountId(accountId);
-      setBankName(acc.bank_name || "");
-      const parsedNotes = acc.notes ? (() => { try { return JSON.parse(acc.notes); } catch { return {}; } })() : {};
-      setBankAccountName(parsedNotes.account_holder_name || acc.name || "");
-      setBankAccountNumber(acc.account_number || "");
-      setBankIfsc(acc.ifsc || "");
-      setBankBranch(parsedNotes.branch || "");
-      setBankUpiId(acc.upi_id || "");
+      setBankName(fields.bankName);
+      setBankAccountName(fields.bankAccountName);
+      setBankAccountNumber(fields.bankAccountNumber);
+      setBankIfsc(fields.bankIfsc);
+      setBankBranch(fields.bankBranch);
+      setBankUpiId(fields.bankUpiId);
       setIncludeBankDetails(true);
+      setShowBankDetails(true);
+      setPrefShowBankDetails(true);
+      // Keep Settings > Invoices and Builder permanently in sync
+      persistDefaultBankAccount(org, setOrganization, acc, { enableDisplay: true }).catch((err) => {
+        console.warn("Failed to sync default bank to settings:", err);
+      });
     }
   };
 
@@ -1590,12 +1647,35 @@ export default function InvoiceBuilderPage() {
       bank_upi_id: bankUpiId.trim(),
     } : { enabled: false };
 
-    const isModePaid = Boolean(paymentMode && paymentMode !== "unpaid" && paymentMode !== "none");
-    const paidVal = isModePaid ? total : (id ? Number(amountPaid) : 0);
-    const calculatedBalance = Math.max(0, total - paidVal);
-    const finalStatus = isModePaid 
-      ? "paid" 
-      : (paidVal > 0 ? (calculatedBalance <= 0.01 ? "paid" : "partial") : status);
+    const isDraftSave = status === "draft";
+    const canApplyAdvanceNow = Boolean(
+      !isDraftSave &&
+        effectiveClientId &&
+        clientAdvanceCredit > 0.001 &&
+        useAdvanceCredit &&
+        (!id || Number(amountPaid || 0) === 0)
+    );
+    const advToApplyNow = canApplyAdvanceNow
+      ? +Math.min(clientAdvanceCredit, Math.max(0, total)).toFixed(2)
+      : 0;
+    const isModePaid = Boolean(!isDraftSave && paymentMode && paymentMode !== "unpaid" && paymentMode !== "none");
+    const cashPaidNow = isModePaid ? +Math.max(0, total - advToApplyNow).toFixed(2) : 0;
+    const paidVal =
+      advToApplyNow > 0 || isModePaid
+        ? +(advToApplyNow + cashPaidNow).toFixed(2)
+        : id
+        ? Number(amountPaid)
+        : 0;
+    const calculatedBalance = Math.max(0, +(total - paidVal).toFixed(2));
+    const finalStatus = isDraftSave
+      ? "draft"
+      : isModePaid
+      ? "paid"
+      : paidVal > 0
+      ? calculatedBalance <= 0.01
+        ? "paid"
+        : "partial"
+      : status;
 
     const effectiveClientName = isRetail 
       ? (retailUseExistingClient && selectedClient ? selectedClient.display_name : (retailCustomerName.trim() || selectedClient?.display_name || "Walk-in Customer"))
@@ -1611,15 +1691,34 @@ export default function InvoiceBuilderPage() {
       state: clientState || orgState || null,
     } : null;
 
+    const resolvedBillingAddress = (isRetail && !retailUseExistingClient)
+      ? retailBillingAddress
+      : (selectedClient?.billing_address ? {
+          ...(typeof selectedClient.billing_address === "object" ? selectedClient.billing_address : {}),
+          state: clientState || (selectedClient.billing_address as any)?.state || null,
+        } : (clientState ? { state: clientState } : (retailBillingAddress || null)));
+
+    const resolvedClientGstin = (
+      selectedClient?.tax_number ||
+      (selectedClient as any)?.gst_number ||
+      (selectedClient as any)?.gstin ||
+      (resolvedBillingAddress as any)?.gstin ||
+      ""
+    );
+
     const invoicePayload = {
       org_id: org!.id,
       client_id: effectiveClientId,
-      billing_address: (isRetail && !retailUseExistingClient) ? retailBillingAddress : (selectedClient?.billing_address ? {
-        ...(typeof selectedClient.billing_address === 'object' ? selectedClient.billing_address : {}),
-        state: clientState || (selectedClient.billing_address as any)?.state || null
-      } : (clientState ? { state: clientState } : (retailBillingAddress || null))),
+      billing_address: resolvedBillingAddress,
       shipping_address: shippingSameAsBilling
-        ? ((isRetail && !retailUseExistingClient) ? retailBillingAddress : (selectedClient?.shipping_address || selectedClient?.billing_address || null))
+        ? (resolvedBillingAddress && typeof resolvedBillingAddress === "object"
+            ? {
+                ...resolvedBillingAddress,
+                name: (resolvedBillingAddress as any).name || effectiveClientName || undefined,
+                phone: (resolvedBillingAddress as any).phone || effectiveClientPhone || undefined,
+                gstin: resolvedClientGstin || undefined,
+              }
+            : resolvedBillingAddress)
         : {
             name: shippingName.trim(),
             street: shippingStreet.trim(),
@@ -1649,7 +1748,7 @@ export default function InvoiceBuilderPage() {
         tds_tcs_type: tdsTcsType,
         tds_tcs_rate: cleanTdsTcsRate,
         tds_tcs_amount: tdsTcsAmount,
-        hide_due_date: isRetail ? true : Number(paymentTerms) === 0,
+        hide_due_date: isRetail ? true : false,
         payment_terms: isRetail ? 0 : Number(paymentTerms),
         payment_mode: paymentMode,
         is_retail: isRetail,
@@ -1901,16 +2000,53 @@ export default function InvoiceBuilderPage() {
         await saveCustomFieldValues(invoiceId, customFieldValues);
       }
 
-      // Record payment received when a payment mode is selected
-      if (isModePaid && total > 0 && invoiceId) {
+      // Apply client advance credit (FIFO) if checked
+      if (advToApplyNow > 0.001 && invoiceId) {
+        try {
+          let portionLeft = advToApplyNow;
+          const remainingAdvList = clientAdvances.map((a) => ({ ...a })).filter((a) => a.availableAmount > 0.001);
+          while (portionLeft > 0.001 && remainingAdvList.length > 0) {
+            const curAdv = remainingAdvList[0];
+            const take = +Math.min(curAdv.availableAmount, portionLeft).toFixed(2);
+            portionLeft = +(portionLeft - take).toFixed(2);
+            curAdv.availableAmount = +(curAdv.availableAmount - take).toFixed(2);
+            if (curAdv.availableAmount <= 0.001) remainingAdvList.shift();
+
+            const payNum = `PAY-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+            const { error: advPayErr } = await supabase.from("payments").insert({
+              org_id: org!.id,
+              client_id: effectiveClientId,
+              invoice_id: invoiceId,
+              payment_number: payNum,
+              amount: take,
+              payment_date: issueDate,
+              payment_mode: "advance_credit",
+              bank_account_id: null,
+              reference_number: curAdv.payment_number,
+              notes: `Adjusted from Advance Payment ${curAdv.payment_number} on invoice ${invoicePayload.invoice_number}`,
+              currency_code: org!.currency_code,
+            });
+            if (advPayErr) throw advPayErr;
+          }
+          setClientAdvances(remainingAdvList);
+          setClientAdvanceCredit((prev) => Math.max(0, +(prev - advToApplyNow).toFixed(2)));
+          setAmountPaid(paidVal);
+          setUseAdvanceCredit(false);
+        } catch (advErr) {
+          console.error("Failed to apply advance credit:", advErr);
+        }
+      }
+
+      // Record fresh payment received when a payment mode is selected (for any remaining balance after advance credit)
+      if (isModePaid && cashPaidNow > 0 && invoiceId) {
         try {
           const payNum = `PAY-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
           const { data: newPay } = await supabase.from("payments").insert({
             org_id: org!.id,
-            client_id: clientId,
+            client_id: effectiveClientId,
             invoice_id: invoiceId,
             payment_number: payNum,
-            amount: total,
+            amount: cashPaidNow,
             payment_date: issueDate,
             payment_mode: paymentMode,
             notes: `Paid via ${paymentMode.replace(/_/g, " ")} on invoice creation`,
@@ -1926,7 +2062,7 @@ export default function InvoiceBuilderPage() {
             await recordPaymentBankingTransaction({
               orgId: org!.id,
               bankAccountId: targetBankId,
-              amount: total,
+              amount: cashPaidNow,
               paymentDate: issueDate,
               invoiceNumber: invoiceNumber,
               clientName: clients.find(c => c.id === clientId)?.name,
@@ -1968,8 +2104,12 @@ export default function InvoiceBuilderPage() {
         });
       }
 
-      // Persist bank details per organization so next invoices have it pre-filled
-      if (includeBankDetails && (bankName.trim() || bankAccountNumber.trim() || bankIfsc.trim())) {
+      // Only seed organization default bank fields on first-time setup; never overwrite an existing default.
+      const hasOrgDefaultBank = Boolean(
+        (org as any)?.invoice_preferences?.default_bank_account_id ||
+        (org as any)?.bank_account_number
+      );
+      if (!hasOrgDefaultBank && includeBankDetails && (bankName.trim() || bankAccountNumber.trim() || bankIfsc.trim())) {
         await supabase.from("organizations").update({
           bank_name: bankName.trim() || null,
           bank_account_name: bankAccountName.trim() || null,
@@ -2048,15 +2188,6 @@ export default function InvoiceBuilderPage() {
     document.addEventListener("keydown", handler);
     return () => document.removeEventListener("keydown", handler);
   }, [clientId, lines, subtotal]);
-
-  // Auto-save every 60s
-  useEffect(() => {
-    if (!clientId || !lines.some((l) => l.name.trim())) return;
-    const interval = setInterval(() => {
-      if (id) handleSave("draft");
-    }, 60000);
-    return () => clearInterval(interval);
-  }, [id, clientId, lines]);
 
   return (
     <div className="space-y-6 max-w-5xl mx-auto">
@@ -2546,20 +2677,36 @@ export default function InvoiceBuilderPage() {
                 )}
 
                 {clientId && clientAdvanceCredit > 0.001 && (
-                  <div className="mt-3 rounded-xl border-2 border-[#e77817]/40 dark:border-[#e77817]/50 bg-gradient-to-r from-orange-50/80 via-amber-50/40 to-blue-50/70 dark:from-orange-950/20 dark:via-slate-900/40 dark:to-blue-950/30 p-3.5 flex items-center justify-between gap-3 text-xs shadow-sm">
-                    <div className="flex items-center gap-3">
-                      <div className="p-2 rounded-xl bg-[#e77817]/15 dark:bg-[#e77817]/25 text-[#e77817] border border-[#e77817]/30 shrink-0">
-                        <Wallet className="h-4 w-4" />
-                      </div>
-                      <div>
-                        <span className="font-bold text-slate-900 dark:text-slate-100 text-sm block">
-                          Available Advance Credit: <span className="text-[#e77817]">{formatCurrency(clientAdvanceCredit, org?.currency_code || "INR")}</span>
-                        </span>
-                        <span className="text-xs text-slate-600 dark:text-slate-300">
-                          This client has advance credit available. It can be applied and adjusted against this invoice upon recording payment.
-                        </span>
+                  <div className="mt-3 rounded-xl border-2 border-[#e77817]/40 dark:border-[#e77817]/50 bg-gradient-to-r from-orange-50/80 via-amber-50/40 to-blue-50/70 dark:from-orange-950/20 dark:via-slate-900/40 dark:to-blue-950/30 p-3.5 space-y-2.5 text-xs shadow-sm">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-3">
+                        <div className="p-2 rounded-xl bg-[#e77817]/15 dark:bg-[#e77817]/25 text-[#e77817] border border-[#e77817]/30 shrink-0">
+                          <Wallet className="h-4 w-4" />
+                        </div>
+                        <div>
+                          <span className="font-bold text-slate-900 dark:text-slate-100 text-sm block">
+                            Available Advance Credit: <span className="text-[#e77817]">{formatCurrency(clientAdvanceCredit, org?.currency_code || "INR")}</span>
+                          </span>
+                          <span className="text-xs text-slate-600 dark:text-slate-300">
+                            {useAdvanceCredit && (!id || Number(amountPaid || 0) === 0)
+                              ? `Advance Credit Utilized: ${formatCurrency(Math.min(clientAdvanceCredit, Math.max(0, total)), org?.currency_code || "INR")} • Remaining Due: ${formatCurrency(Math.max(0, total - Math.min(clientAdvanceCredit, Math.max(0, total))), org?.currency_code || "INR")}`
+                              : "This client has advance credit available. Check below to apply it now, or apply it after generating the invoice."}
+                          </span>
+                        </div>
                       </div>
                     </div>
+                    {(!id || Number(amountPaid || 0) === 0) && (
+                      <label className="flex items-center gap-2 pt-2 border-t border-[#e77817]/20 cursor-pointer select-none">
+                        <Checkbox
+                          id="use-advance-credit"
+                          checked={useAdvanceCredit}
+                          onCheckedChange={(v) => setUseAdvanceCredit(!!v)}
+                        />
+                        <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                          Use Advance Credit in This Invoice
+                        </span>
+                      </label>
+                    )}
                   </div>
                 )}
                 
@@ -3004,8 +3151,11 @@ export default function InvoiceBuilderPage() {
                   const next = !prefShowBankDetails;
                   setPrefShowBankDetails(next);
                   setShowBankDetails(next);
-                  if (next) setIncludeBankDetails(true);
-                  else setIncludeBankDetails(false);
+                  setIncludeBankDetails(next);
+                  persistBankTogglePrefs(org, setOrganization, {
+                    show_bank_details: next,
+                    pdf_show_bank_details: next,
+                  }).catch(() => {});
                 }}
               >
                 {prefShowBankDetails ? "✓ Bank Details" : "+ Bank Details"}
@@ -3080,7 +3230,14 @@ export default function InvoiceBuilderPage() {
                 </div>
                 <Checkbox
                   checked={includeBankDetails}
-                  onCheckedChange={(v) => setIncludeBankDetails(!!v)}
+                  onCheckedChange={(v) => {
+                    const next = !!v;
+                    setIncludeBankDetails(next);
+                    setShowBankDetails(next);
+                    persistBankTogglePrefs(org, setOrganization, {
+                      pdf_show_bank_details: next,
+                    }).catch(() => {});
+                  }}
                 />
               </label>
               <p className="text-xs text-muted-foreground">
@@ -3105,7 +3262,7 @@ export default function InvoiceBuilderPage() {
                     </SelectContent>
                   </Select>
 
-                  {selectedBankAccountId && (
+                  {(selectedBankAccountId || bankName || bankAccountNumber) && (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1 text-xs">
                       <div className="space-y-1">
                         <Label className="text-xs text-muted-foreground">Bank Name</Label>
@@ -3510,6 +3667,18 @@ export default function InvoiceBuilderPage() {
               <span>Total</span>
               <span>{fmt(total)}</span>
             </div>
+            {clientId && clientAdvanceCredit > 0.001 && useAdvanceCredit && (!id || Number(amountPaid || 0) === 0) && total > 0 && (
+              <>
+                <div className="flex justify-between text-sm text-[#e77817] font-medium">
+                  <span>Advance Credit Utilized</span>
+                  <span>-{fmt(Math.min(clientAdvanceCredit, total))}</span>
+                </div>
+                <div className="border-t pt-2 flex justify-between text-base font-bold text-slate-900 dark:text-slate-100">
+                  <span>Remaining Due Amount</span>
+                  <span>{fmt(Math.max(0, total - Math.min(clientAdvanceCredit, total)))}</span>
+                </div>
+              </>
+            )}
 
           </CardContent>
         </Card>

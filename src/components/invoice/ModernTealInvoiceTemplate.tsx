@@ -2,9 +2,9 @@ import { isRetailOrg } from "@/lib/business-category";
 import React, { useMemo } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import { numberToWords } from "@/lib/number-to-words";
-import { format, parseISO } from "date-fns";
 import { resolveLineTaxRate, computeDocumentTotals, computeLineFinancials } from "@/lib/invoiceCalculations";
 import { InvoiceTotalsTable } from "./InvoiceTotalsTable";
+import { OrgSignatureVisual, parseOrgAddressObj, resolveOrgLogoUrl, resolveDocumentMeta, resolvePaymentQrDetails, resolveInvoiceBankDetails, PoweredByAassay } from "./OrgBrandingHelpers";
 import { getAdaptiveCompanyNameStyle, splitCompanyNameIntoTwoLines } from "@/lib/document-templates";
 
 export interface InvoiceTemplateProps {
@@ -29,15 +29,6 @@ function formatAmountInWords(num: number): string {
   return words + " Only";
 }
 
-function formatDate(dateStr?: string) {
-  if (!dateStr) return "";
-  try {
-    return format(parseISO(dateStr), "dd MMM yyyy");
-  } catch (e) {
-    return dateStr;
-  }
-}
-
 export function ModernTealInvoiceTemplate({
   org,
   invoice,
@@ -55,7 +46,7 @@ export function ModernTealInvoiceTemplate({
     ? Boolean(snapshot.has_gst)
     : Boolean((org?.gst_number || org?.tax_number)?.trim() && org?.gst_enabled !== false);
 
-  const cl = invoice?.clients || invoice?.client;
+  const cl = invoice?.clients || invoice?.client || invoice?.vendors;
   const isRetailDoc = Boolean((invoice?.metadata as any)?.is_retail || isRetailOrg(org));
   const referredBy = (invoice?.metadata as any)?.referred_by;
   const referredByLabel = (invoice?.metadata as any)?.referred_by_label || "Referred By";
@@ -67,7 +58,13 @@ export function ModernTealInvoiceTemplate({
   // Parse billing address
   const getAddressString = (addr: any) => {
     if (!addr) return "";
-    if (typeof addr === "string") return addr;
+    if (typeof addr === "string") {
+      try {
+        const p = JSON.parse(addr);
+        if (p && typeof p === "object") return [p.street, p.city, p.state, p.zip, p.country].filter(Boolean).join(", ");
+      } catch {}
+      return addr;
+    }
     const parts = [addr.street, addr.city, addr.state, addr.zip, addr.country].filter(Boolean);
     return parts.join(", ");
   };
@@ -78,14 +75,27 @@ export function ModernTealInvoiceTemplate({
   let shipToAddress = billToAddress;
   let shipToContact = billToPhone;
   let shipToGst = billToGst;
-  const sAddr = invoice?.shipping_address || ((invoice?.metadata as any)?.shipping_same_as_billing ? (invoice?.billing_address || invoice?.clients?.billing_address) : invoice?.clients?.shipping_address);
+  const isShipSameAsBill = Boolean(snapshot.shipping_same_as_billing || org?.shipping_same_as_billing);
+  const sAddr = isShipSameAsBill ? null : (invoice?.shipping_address || cl?.shipping_address);
   if (sAddr) {
-    const s = typeof sAddr === "string" ? JSON.parse(sAddr) : sAddr;
-    if (s?.name) shipToName = s.name;
-    shipToAddress = getAddressString(s) || (typeof s === "string" ? s : shipToAddress);
-    if (s?.phone || s?.contact) shipToContact = s.phone || s.contact;
-    if (s?.gstin || s?.tax_number) shipToGst = s.gstin || s.tax_number;
+    let s: any = sAddr;
+    if (typeof sAddr === "string") {
+      try { s = JSON.parse(sAddr); } catch { s = sAddr; }
+    }
+    if (s && typeof s === "object") {
+      if (s.name) shipToName = s.name;
+      shipToAddress = getAddressString(s) || shipToAddress;
+      if (s.phone || s.contact) shipToContact = s.phone || s.contact;
+      if (s.gstin || s.tax_number) shipToGst = s.gstin || s.tax_number;
+    } else if (typeof s === "string") {
+      shipToAddress = s;
+    }
   }
+
+  const orgAddrObj = parseOrgAddressObj(org);
+  const logoUrl = resolveOrgLogoUrl(org, invoice);
+  const { number: docNumber, formattedDate, formattedDueDate, hideDueDate } = resolveDocumentMeta(invoice, type);
+  const qrDetails = resolvePaymentQrDetails(org, invoice, type);
 
   const customFields = org?.custom_fields || [];
 
@@ -125,18 +135,15 @@ export function ModernTealInvoiceTemplate({
   const clientCity = extractCity(invoice?.shipping_address) || extractCity(invoice?.billing_address) || extractCity(invoice?.clients?.billing_address) || (typeof invoice?.clients?.city === "string" ? invoice.clients.city : "") || "";
   const resolvedPlaceOfSupply = clientCity || invoice?.place_of_supply || (invoice?.clients as any)?.state || org?.address?.state || "";
 
-  // Bank Info resolution
-  const invBank = invoice?.bank_details ? (typeof invoice.bank_details === "string" ? (() => { try { return JSON.parse(invoice.bank_details); } catch { return null; } })() : invoice.bank_details) : null;
-  const orgBank = org?.bank_details ? (typeof org.bank_details === "string" ? (() => { try { return JSON.parse(org.bank_details); } catch { return null; } })() : org.bank_details) : null;
-
-  const resolvedBankName = invBank?.bank_name || orgBank?.bank_name || org?.bank_name || org?.template_bank_name || "";
-  const resolvedAccountHolder = invBank?.account_holder_name || invBank?.account_name || orgBank?.account_holder_name || org?.bank_account_name || org?.name || "";
-  const resolvedAccountNumber = invBank?.bank_account_number || invBank?.account_number || invBank?.account_no || orgBank?.bank_account_number || orgBank?.account_no || orgBank?.acc_no || org?.bank_account_number || org?.bank_account_no || org?.bank_acc_number || org?.template_bank_account_no || "";
-  const resolvedIfsc = invBank?.bank_ifsc || invBank?.ifsc || orgBank?.bank_ifsc || orgBank?.ifsc || org?.bank_ifsc || org?.template_bank_ifsc || "";
-  const resolvedBranch = invBank?.bank_branch || invBank?.branch || orgBank?.bank_branch || org?.bank_branch || "";
-  const upiId = invBank?.bank_upi_id || invBank?.upi_id || orgBank?.bank_upi_id || org?.upi_id || org?.upi_number || "";
-  const upiName = org?.name || org?.company_name || org?.business_name || "Merchant";
-  const showBankDetails = invoice?.metadata?.show_bank_details !== false;
+  // Bank Info resolution (single source of truth)
+  const resolvedBank = resolveInvoiceBankDetails(org, invoice);
+  const resolvedBankName = resolvedBank.bankName;
+  const resolvedAccountHolder = resolvedBank.bankAccountName;
+  const resolvedAccountNumber = resolvedBank.bankAccountNumber;
+  const resolvedIfsc = resolvedBank.bankIfsc;
+  const resolvedBranch = resolvedBank.bankBranch;
+  const upiId = qrDetails.upiId;
+  const showBankDetails = resolvedBank.showBank && Boolean(resolvedBankName || resolvedAccountNumber || resolvedIfsc || resolvedBranch);
   const showTerms = invoice?.metadata?.show_terms !== false;
   const showNotes = invoice?.metadata?.show_notes !== false;
   
@@ -144,10 +151,10 @@ export function ModernTealInvoiceTemplate({
   const companyStyle = getAdaptiveCompanyNameStyle(orgName);
   const { line1: orgLine1, line2: orgLine2 } = splitCompanyNameIntoTwoLines(orgName);
 
-  const upiString = upiId ? "upi://pay?pa=" + upiId + "&pn=" + encodeURIComponent(upiName) + "&am=" + (invoice?.total || 0) + "&cu=INR" : "";
+  const upiString = qrDetails.upiString;
 
   return (
-    <div className="w-full h-full bg-white text-black p-5 sm:p-6 font-sans" style={{ fontSize: "11px", color: "#333" }}>
+    <div className="invoice-printable w-full min-h-[297mm] flex flex-col bg-white text-black p-5 sm:p-6 font-sans" style={{ fontSize: "11px", color: "#333" }}>
       {/* HEADER SECTION */}
       
       <div className="flex justify-between items-start mb-3.5">
@@ -156,14 +163,14 @@ export function ModernTealInvoiceTemplate({
             {getTitleText()}
           </div>
           <div className="flex items-start mt-1.5">
-            {org?.logo_url && <img src={org.logo_url} className="h-10 max-w-[110px] object-contain mr-3 shrink-0 self-start mt-0.5" alt="Logo" />}
+            {logoUrl && <img src={logoUrl} className="h-10 max-w-[110px] object-contain mr-3 shrink-0 self-start mt-0.5" alt="Logo" />}
             <div className="min-w-0 flex-1">
               <h2 className={companyStyle.className} style={{color: primary, fontSize: companyStyle.fontSize, lineHeight: companyStyle.lineHeight}}>
                 <span className="block">{orgLine1}</span>
                 {orgLine2 && <span className="block">{orgLine2}</span>}
               </h2>
-              <p className="whitespace-pre-wrap mt-0.5 text-[10px] text-gray-600 leading-tight">{org?.address?.street || ""}</p>
-              <p className="text-[10px] text-gray-600 leading-tight">{[org?.address?.city, org?.address?.state, org?.address?.zip].filter(Boolean).join(", ")}</p>
+              <p className="whitespace-pre-wrap mt-0.5 text-[10px] text-gray-600 leading-tight">{orgAddrObj?.street || ""}</p>
+              <p className="text-[10px] text-gray-600 leading-tight">{[orgAddrObj?.city, orgAddrObj?.state, orgAddrObj?.zip].filter(Boolean).join(", ")}</p>
             </div>
           </div>
           <div className="mt-2 flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-gray-600">
@@ -176,16 +183,16 @@ export function ModernTealInvoiceTemplate({
         <div className="shrink-0 flex justify-end">
           <div className="grid grid-cols-3 gap-2 border rounded-xl p-2.5 border-gray-200 bg-gray-50">
               <div className="p-1.5 bg-white rounded-lg border border-gray-100 shadow-sm text-center min-w-[76px]">
-                <p className="text-[8.5px] text-gray-500 font-bold uppercase">{type === "estimate" ? "Quotation No." : (type === "po" ? "PO No." : "Invoice No.")}</p>
-                <p className="font-bold">{type === "estimate" ? invoice?.estimate_number : (type === "po" ? invoice?.po_number : invoice?.invoice_number)}</p>
+                <p className="text-[8.5px] text-gray-500 font-bold uppercase">{type === "estimate" ? "Quotation No." : (type === "po" ? "PO No." : (type === "bill" ? "Bill No." : "Invoice No."))}</p>
+                <p className="font-bold">{docNumber || "-"}</p>
               </div>
               <div className="p-1.5 bg-white rounded-lg border border-gray-100 shadow-sm text-center min-w-[76px]">
-                <p className="text-[8.5px] text-gray-500 font-bold uppercase">{type === "estimate" ? "Quotation Date" : (type === "po" ? "PO Date" : "Invoice Date")}</p>
-                <p className="font-bold">{formatDate(invoice?.issue_date)}</p>
+                <p className="text-[8.5px] text-gray-500 font-bold uppercase">{type === "estimate" ? "Quotation Date" : (type === "po" ? "PO Date" : (type === "bill" ? "Bill Date" : "Invoice Date"))}</p>
+                <p className="font-bold">{formattedDate || "-"}</p>
               </div>
               <div className="p-1.5 bg-white rounded-lg border border-gray-100 shadow-sm text-center min-w-[76px]">
-                <p className="text-[8.5px] text-gray-500 font-bold uppercase">{type === "estimate" ? "Valid Till" : "Due Date"}</p>
-                <p className="font-bold">{formatDate(type === "estimate" ? invoice?.expiry_date : invoice?.due_date)}</p>
+                <p className="text-[8.5px] text-gray-500 font-bold uppercase">{type === "estimate" ? "Valid Till" : (type === "po" ? "Delivery Date" : "Due Date")}</p>
+                <p className="font-bold">{(!hideDueDate && formattedDueDate) || "-"}</p>
               </div>
              
              {poNumber && (
@@ -267,7 +274,8 @@ export function ModernTealInvoiceTemplate({
           </thead>
           <tbody>
             {lines.map((line, idx) => {
-              const dRatio = invoice?.subtotal > 0 && invoice?.discount > 0 ? (Number(invoice.discount) / Number(invoice.subtotal)) : 0;
+              const effectiveDisc = Number(invoice?.total_discount ?? (invoice?.discount_type === "percentage" ? (Number(invoice?.subtotal || 0) * Number(invoice?.discount || 0)) / 100 : invoice?.discount) ?? 0);
+              const dRatio = invoice?.subtotal > 0 && effectiveDisc > 0 ? Math.min(1, effectiveDisc / Number(invoice.subtotal)) : 0;
               const { qty, rate, taxableAmt, taxRate, taxAmt, lineTotal } = computeLineFinancials(line, dRatio);
               const itemName = line.name || line.items?.name || line.item?.name || line.item_name || (line.description ? String(line.description).split("\n")[0] : "") || "Item";
               const itemDesc = (line.name || line.items?.name || line.item?.name || line.item_name)
@@ -307,25 +315,27 @@ export function ModernTealInvoiceTemplate({
         {/* LEFT COLUMN */}
         <div>
            {/* BANK & PAYMENT DETAILS (WITH SCAN & PAY QR NESTED) */}
-           {type !== "po" && (showBankDetails || upiId) && (
+           {type !== "po" && (showBankDetails || upiId || qrDetails.showQr) && (
              <div className="border mb-2.5 border-gray-200 rounded-xl overflow-hidden shadow-sm">
                <div className="text-white font-bold px-3 py-1 text-xs flex justify-between items-center" style={{backgroundColor: primary}}>
-                 <span>BANK &amp; PAYMENT DETAILS</span>
+                 <span>{showBankDetails ? "BANK & PAYMENT DETAILS" : "PAYMENT QR"}</span>
                  {upiId && <span className="text-[9px] opacity-90 font-normal">Instant UPI Payment</span>}
                </div>
                <div className="p-2.5 flex items-center justify-between gap-2.5">
-                 <div className="grid grid-cols-[95px_1fr] gap-x-2 gap-y-0.5 text-[9.5px] flex-1">
-                    {resolvedBankName && <><div className="font-semibold text-gray-600">Bank Name :</div><div className="font-medium text-gray-900">{resolvedBankName}</div></>}
-                    {resolvedAccountHolder && <><div className="font-semibold text-gray-600">A/C Holder :</div><div className="font-medium text-gray-900">{resolvedAccountHolder}</div></>}
-                    {resolvedAccountNumber && <><div className="font-semibold text-gray-600">Account No :</div><div className="font-mono font-bold text-gray-900 tracking-wider">{resolvedAccountNumber}</div></>}
-                    {resolvedIfsc && <><div className="font-semibold text-gray-600">IFSC Code :</div><div className="font-mono font-bold text-gray-900">{resolvedIfsc}</div></>}
-                    {resolvedBranch && <><div className="font-semibold text-gray-600">Branch :</div><div className="text-gray-900">{resolvedBranch}</div></>}
-                    {upiId && <><div className="font-semibold text-gray-600">UPI ID :</div><div className="font-mono font-semibold text-emerald-700">{upiId}</div></>}
-                  </div>
-                 {upiString && (
+                 {showBankDetails && (
+                   <div className="grid grid-cols-[95px_1fr] gap-x-2 gap-y-0.5 text-[9.5px] flex-1">
+                      {resolvedBankName && <><div className="font-semibold text-gray-600">Bank Name :</div><div className="font-medium text-gray-900">{resolvedBankName}</div></>}
+                      {resolvedAccountHolder && <><div className="font-semibold text-gray-600">A/C Holder :</div><div className="font-medium text-gray-900">{resolvedAccountHolder}</div></>}
+                      {resolvedAccountNumber && <><div className="font-semibold text-gray-600">Account No :</div><div className="font-mono font-bold text-gray-900 tracking-wider">{resolvedAccountNumber}</div></>}
+                      {resolvedIfsc && <><div className="font-semibold text-gray-600">IFSC Code :</div><div className="font-mono font-bold text-gray-900">{resolvedIfsc}</div></>}
+                      {resolvedBranch && <><div className="font-semibold text-gray-600">Branch :</div><div className="text-gray-900">{resolvedBranch}</div></>}
+                      {upiId && <><div className="font-semibold text-gray-600">UPI ID :</div><div className="font-mono font-semibold text-emerald-700">{upiId}</div></>}
+                    </div>
+                 )}
+                 {qrDetails.showQr && (
                    <div className="flex flex-col items-center justify-center p-2 bg-gray-50 border border-gray-200 rounded-lg shrink-0">
-                     <QRCodeSVG value={upiString} size={62} />
-                     <span className="text-[8.5px] font-bold text-gray-700 mt-1 tracking-tight">Scan &amp; Pay</span>
+                     <QRCodeSVG value={qrDetails.qrValue} size={62} level="M" />
+                     <span className="text-[8.5px] font-bold text-gray-700 mt-1 tracking-tight">{qrDetails.label}</span>
                    </div>
                  )}
                </div>
@@ -368,19 +378,9 @@ export function ModernTealInvoiceTemplate({
 
            <div className="flex justify-end items-end mt-4">
               <div className="text-center min-w-[180px]">
-                 {showSignature && org?.address?.signature_type && org?.address?.signature_type !== 'none' ? (
-                   <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'flex-end', height: 38, marginBottom: 3 }}>
-                     {org.address.signature_type === 'image' && org.address.signature_image_url ? (
-                       <img src={org.address.signature_image_url} alt="Signature" style={{ maxHeight: 38, mixBlendMode: 'multiply', objectFit: 'contain' }} />
-                     ) : org.address.signature_type === 'font' && org.address.signature_name ? (
-                       <div style={{ fontFamily: org.address.signature_font || 'Caveat', fontSize: 24, lineHeight: 1, color: '#1e293b' }}>
-                         {org.address.signature_name}
-                       </div>
-                     ) : null}
-                   </div>
-                 ) : (
-                   <div className="h-8"></div>
-                 )}
+                 <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'flex-end', minHeight: 38, marginBottom: 3 }}>
+                   <OrgSignatureVisual org={org} showSignature={showSignature} maxHeight={38} fontSize={24} />
+                 </div>
                  <div className="border-b border-gray-400 w-full mb-1.5"></div>
                  <div className="font-bold text-[10px] text-gray-800">Authorized Signatory</div>
                  <div className="text-[9px] text-gray-500">{org?.name || ""}</div>
@@ -390,8 +390,11 @@ export function ModernTealInvoiceTemplate({
 
       </div>
 
-      <div className="mt-4 text-center text-[9px] flex justify-center items-center gap-1 font-semibold border-t border-gray-200 pt-2.5">
-         Powered by <img src="/logo.png" alt="Aassay Biz" style={{ height: "14px", objectFit: "contain", display: "inline-block", marginLeft: "4px" }} />
+      <div className="mt-auto pt-3">
+        <div className="text-center text-[10.5px] font-bold mb-1" style={{ color: primary }}>
+          Thank you for your business!
+        </div>
+        <PoweredByAassay />
       </div>
     </div>
   );

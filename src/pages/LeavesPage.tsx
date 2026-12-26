@@ -198,6 +198,64 @@ export default function LeavesPage() {
         };
       });
       setPolicyForm(pf);
+
+      // Automatic Monthly Accrual check: if last_leave_accrual_month < currentMonth, credit monthly allowance automatically
+      const currentMonth = format(new Date(), "yyyy-MM");
+      const orgAddress = (org as any)?.address && typeof (org as any).address === "object" ? (org as any).address : {};
+      const lastAccrualMonth: string | undefined = orgAddress.last_leave_accrual_month;
+
+      if (!lastAccrualMonth) {
+        // Initialize baseline month without double-crediting existing balances
+        const nextAddr = { ...orgAddress, last_leave_accrual_month: currentMonth };
+        await (supabase as any).from("organizations").update({ address: nextAddr }).eq("id", org.id);
+      } else if (lastAccrualMonth < currentMonth && (emps.data || []).length > 0 && policyList.length > 0) {
+        const [ly, lm] = lastAccrualMonth.split("-").map(Number);
+        const [cy, cm] = currentMonth.split("-").map(Number);
+        const monthsDiff = Math.max(1, Math.min(12, (cy - ly) * 12 + (cm - lm)));
+
+        for (const emp of emps.data || []) {
+          for (const t of ["casual", "sick", "el_pl", "comp_off"]) {
+            const policy = policyList.find((p: any) => p.leave_type === t);
+            const monthlyAccrual = Number(policy?.monthly_accrual ?? 0);
+            if (!policy || monthlyAccrual <= 0) continue;
+
+            const addAmt = +(monthlyAccrual * monthsDiff).toFixed(2);
+            const existingBal = (bals.data || []).find((b: any) => b.employee_id === emp.id && b.leave_type === t);
+            const currentAccrued = Number(existingBal?.accrued ?? 0);
+
+            await (supabase as any).from("employee_leave_balances").upsert(
+              {
+                org_id: org.id,
+                employee_id: emp.id,
+                leave_type: t,
+                accrued: +(currentAccrued + addAmt).toFixed(2),
+                used: Number(existingBal?.used ?? 0),
+              },
+              { onConflict: "employee_id,leave_type" }
+            );
+
+            try {
+              await (supabase as any).from("leave_transactions").insert({
+                org_id: org.id,
+                employee_id: emp.id,
+                leave_type: t,
+                transaction_type: "credit",
+                amount: addAmt,
+                reason: `Monthly auto-accrual (${currentMonth})`,
+              });
+            } catch {}
+          }
+        }
+
+        const nextAddr = { ...orgAddress, last_leave_accrual_month: currentMonth };
+        await (supabase as any).from("organizations").update({ address: nextAddr }).eq("id", org.id);
+        const { data: freshBals } = await (supabase as any).from("employee_leave_balances").select("*").eq("org_id", org.id);
+        setBalances(freshBals || []);
+        toast({
+          title: "Monthly Leave Balance Accrued",
+          description: `Automatically added ${currentMonth} monthly leave allowance for all active employees.`,
+        });
+      }
     } catch (err: any) {
       console.error("Failed loading leaves data:", err);
     } finally {
@@ -217,6 +275,13 @@ export default function LeavesPage() {
         () => {
           load();
           window.dispatchEvent(new CustomEvent('hr-action-updated'));
+        }
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "employee_leave_balances" },
+        () => {
+          load();
         }
       )
       .subscribe();
@@ -498,12 +563,26 @@ export default function LeavesPage() {
                     org_id: org.id,
                     employee_id: emp.id,
                     leave_type: t,
-                    accrued: currentAccrued + monthlyAccrual,
+                    accrued: +(currentAccrued + monthlyAccrual).toFixed(2),
                     used: Number(bData?.used ?? 0)
                   }, { onConflict: 'employee_id,leave_type' });
                   if (upsertErr) throw upsertErr;
+
+                  try {
+                    await (supabase as any).from('leave_transactions').insert({
+                      org_id: org.id,
+                      employee_id: emp.id,
+                      leave_type: t,
+                      transaction_type: 'credit',
+                      amount: monthlyAccrual,
+                      reason: `Manual monthly accrual (${format(new Date(), 'yyyy-MM')})`
+                    });
+                  } catch {}
                 }
               }
+              const currentMo = format(new Date(), 'yyyy-MM');
+              const orgAddr = (org as any)?.address && typeof (org as any).address === 'object' ? (org as any).address : {};
+              await (supabase as any).from('organizations').update({ address: { ...orgAddr, last_leave_accrual_month: currentMo } }).eq('id', org.id);
               toast({ title: "Monthly accrual completed successfully!" });
               load();
             } catch (err: any) {

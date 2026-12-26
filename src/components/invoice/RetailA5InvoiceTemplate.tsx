@@ -1,5 +1,5 @@
 import React from "react";
-import { OrgSignatureVisual } from "./OrgBrandingHelpers";
+import { OrgSignatureVisual, resolveOrgLogoUrl, resolvePartyGst, PoweredByAassay } from "./OrgBrandingHelpers";
 import { resolveLineTaxRate, computeDocumentTotals } from "@/lib/invoiceCalculations";
 import { Phone, Mail, MapPin } from "lucide-react";
 import { isRetailOrg } from "@/lib/business-category";
@@ -48,6 +48,7 @@ export function RetailA5InvoiceTemplate({
   const ewayBillNo = (invoice as any)?.eway_bill_no || (invoice?.metadata as any)?.eway_bill_no;
   const ewayVehicleNo = (invoice as any)?.eway_vehicle_no || (invoice?.metadata as any)?.eway_vehicle_no;
   const clientPhone = (invoice?.metadata as any)?.client_mobile || (parsedBillTo && typeof parsedBillTo === "object" ? parsedBillTo.phone : null) || (invoice.clients as any)?.phone || (invoice.vendors as any)?.phone || invoice.client_phone || "";
+  const clientGst = resolvePartyGst(invoice, parsedBillTo);
   const number = type === "estimate" ? invoice.estimate_number : (type === "po" ? invoice.po_number : (type === "bill" ? invoice.bill_number : invoice.invoice_number));
 
   const addressLines: string[] = [];
@@ -81,7 +82,7 @@ export function RetailA5InvoiceTemplate({
 
   return (
     <div
-      className="invoice-printable relative bg-white text-slate-800 font-sans shadow-sm overflow-hidden"
+      className="invoice-printable relative bg-white text-slate-800 font-sans shadow-sm overflow-hidden flex flex-col"
       style={{
         maxWidth: "148mm",
         minHeight: "210mm",
@@ -114,9 +115,9 @@ export function RetailA5InvoiceTemplate({
 
         {/* Top Left Company Brand */}
         <div className="flex items-start gap-2.5 max-w-[65%]">
-          {org?.logo_url ? (
+          {resolveOrgLogoUrl(org, invoice) ? (
             <img
-              src={org.logo_url}
+              src={resolveOrgLogoUrl(org, invoice)!}
               alt={org.name || "Business Logo"}
               className="w-10 h-10 object-contain rounded shrink-0 mt-0.5"
             />
@@ -182,6 +183,14 @@ export function RetailA5InvoiceTemplate({
               {clientPhone || ""}
             </span>
           </div>
+          {clientGst && (
+            <div className="flex items-center gap-1.5">
+              <span className="font-bold text-slate-700 shrink-0">GSTIN :</span>
+              <span className="border-b border-slate-400 font-semibold text-slate-900 pb-0.5 flex-1 truncate min-h-[16px]">
+                {clientGst}
+              </span>
+            </div>
+          )}
           {referredBy && (
             <div className="flex items-center gap-1.5">
               <span className="font-bold text-slate-700 shrink-0">{referredByLabel} :</span>
@@ -199,13 +208,19 @@ export function RetailA5InvoiceTemplate({
             style={{ borderColor: lightBlue, backgroundColor: softBlueBg }}
           >
             <div className="flex justify-between items-center">
-              <span className="font-bold text-slate-700">Invoice No.</span>
+              <span className="font-bold text-slate-700">{type === "estimate" ? "Quotation No." : type === "po" ? "PO No." : type === "bill" ? "Bill No." : "Invoice No."}</span>
               <span className="font-extrabold text-slate-900">: {number}</span>
             </div>
             <div className="flex justify-between items-center border-t border-sky-200/80 pt-1">
-              <span className="font-bold text-slate-700">Invoice Date</span>
-              <span className="font-semibold text-slate-900">: {formatDate(invoice.issue_date || invoice.created_at)}</span>
+              <span className="font-bold text-slate-700">{type === "estimate" ? "Quotation Date" : type === "po" ? "PO Date" : type === "bill" ? "Bill Date" : "Invoice Date"}</span>
+              <span className="font-semibold text-slate-900">: {formatDate(type === "estimate" ? (invoice.estimate_date || invoice.issue_date || invoice.created_at) : type === "bill" ? (invoice.bill_date || invoice.issue_date || invoice.created_at) : (invoice.issue_date || invoice.created_at))}</span>
             </div>
+            {(type === "estimate" ? (invoice.expiry_date || invoice.due_date) : invoice.due_date) && (
+              <div className="flex justify-between items-center border-t border-sky-200/80 pt-1">
+                <span className="font-bold text-slate-700">{type === "estimate" ? "Valid Till" : "Due Date"}</span>
+                <span className="font-semibold text-slate-900">: {formatDate(type === "estimate" ? (invoice.expiry_date || invoice.due_date) : invoice.due_date)}</span>
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -299,19 +314,20 @@ export function RetailA5InvoiceTemplate({
         </div>
       </div>
 
-      {/* ── FOOTER ROW ── */}
-      <div className="flex justify-between items-end mt-4 pt-2 text-[10px]">
-        <div className="text-slate-600 italic font-semibold">
-          Thank you for your business!
-        </div>
-        {showSignature && (
+      {/* ── PINNED FOOTER ROW ── */}
+      <div className="mt-auto pt-3">
+        <div className="flex justify-end mb-1 text-[10px]">
           <div className="text-center w-40">
             <div className="border-b border-slate-400 mb-1 min-h-[32px] flex items-end justify-center pb-0.5">
               <OrgSignatureVisual org={org} showSignature={showSignature} maxHeight={32} fontSize={22} />
             </div>
             <span className="text-[9.5px] font-bold text-slate-600">Authorized Signature</span>
           </div>
-        )}
+        </div>
+        <div className="text-center text-slate-600 italic font-semibold text-[9.5px] mb-1">
+          Thank you for your business!
+        </div>
+        <PoweredByAassay compact withTopBorder={false} className="relative z-10 mb-4" />
       </div>
 
       {/* ── BOTTOM DECORATIVE WAVES ── */}

@@ -24,7 +24,7 @@ import { getWhatsappTemplate, compileWhatsappMessage, openWhatsappShare } from "
 import { useAutoEmailPDF } from "@/hooks/useAutoEmailPDF";
 import { buildBrandedEmailHtml } from "@/lib/brand-email-template";
 import { useCallback } from "react";
-import html2canvas from "html2canvas";
+import { captureElementToCanvas, applyPaperDimensionsToClone } from "@/lib/pdfUtils";
 import { jsPDF } from "jspdf";
 import { useSubscription } from "@/hooks/use-subscription";
 import { canSendDirectEmailOrWhatsApp, normalizePlanKey } from "@/lib/subscription";
@@ -250,9 +250,13 @@ export default function BillDetailPage() {
       ...bill,
       notes: baseNotes,
       invoice_number: bill.vendor_bill_number || bill.bill_number,
+      bill_number: bill.vendor_bill_number || bill.bill_number,
+      bill_date: bill.bill_date,
       issue_date: bill.bill_date,
       total_tax: bill.tax_total || 0,
+      tax_total: bill.tax_total || 0,
       total_discount: bill.discount_total || 0,
+      discount_total: bill.discount_total || 0,
       adjustment: Number(bill.adjustment || 0),
       adjustment_name: bill.adjustment_name || "Adjustment",
       shipping_charge: Number(bill.shipping_charge || 0),
@@ -268,9 +272,18 @@ export default function BillDetailPage() {
         include_bank_details: showBank,
         show_bank_details: showBank,
       },
+      vendors: vendor
+        ? {
+            ...vendor,
+            tax_number: vendor.gstin || vendor.tax_number || (bill as any)?.vendor_gstin || "",
+          }
+        : undefined,
       clients: {
         display_name: vendorName,
+        company_name: vendor?.company_name || vendorName,
+        name: vendorName,
         tax_number: vendor?.gstin || (bill as any)?.vendor_gstin,
+        gstin: vendor?.gstin || (bill as any)?.vendor_gstin,
         billing_address: vendor?.billing_address || (bill as any)?.vendor_address,
         email: vendor?.email,
         phone: vendor?.phone
@@ -366,9 +379,11 @@ export default function BillDetailPage() {
   };
 
 
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
+
   const generatePDFBlob = useCallback(async (): Promise<Blob | null> => {
     if (!org || !bill) return null;
-    const target = invoiceRef.current?.firstElementChild as HTMLElement || invoiceRef.current;
+    const target = (invoiceRef.current?.querySelector(".invoice-printable") as HTMLElement) || (invoiceRef.current?.firstElementChild as HTMLElement) || invoiceRef.current;
     if (!target) return null;
 
     const paperSizes: Record<string, [number, number]> = {
@@ -378,54 +393,49 @@ export default function BillDetailPage() {
     const [pW, pH] = paperSizes[paperKey] || paperSizes.a4;
     const targetPxWidth = Math.round(pW * 3.779528);
     
-    const canvas = await html2canvas(target, {
-      scale: 1,
+    const canvas = await captureElementToCanvas(target, {
+      scale: 2.5,
       useCORS: true,
       logging: false,
       backgroundColor: "#ffffff",
       windowWidth: targetPxWidth,
       onclone: (clonedDoc) => {
-        const el = (clonedDoc.querySelector('.print\\:m-0')?.firstElementChild as HTMLElement) || (clonedDoc.body.firstElementChild as HTMLElement);
-        if (el) {
-          el.style.width = `${targetPxWidth}px`;
-          el.style.maxWidth = `${targetPxWidth}px`;
-          el.style.minWidth = `${targetPxWidth}px`;
-          el.style.boxShadow = "none";
-          el.style.border = "none";
-          el.style.borderRadius = "0";
-          el.style.margin = "0";
-        }
+        const el =
+          (clonedDoc.querySelector(".invoice-printable") as HTMLElement) ||
+          (clonedDoc.querySelector('.print\\:m-0')?.firstElementChild as HTMLElement) ||
+          (clonedDoc.body.firstElementChild as HTMLElement);
+        applyPaperDimensionsToClone(el, pW, pH, paperKey);
       },
     });
 
-    const imgData = canvas.toDataURL("image/jpeg", 0.7);
+    const imgData = canvas.toDataURL("image/png");
     const imgWmm = pW;
     const imgHmm = (canvas.height * imgWmm) / canvas.width;
 
     if (paperKey === "pos80") {
       const pageH = imgHmm + 4;
       const pdf = new jsPDF("p", "mm", [pW, pageH]);
-      pdf.addImage(imgData, "JPEG", 0, 2, pW, imgHmm);
+      pdf.addImage(imgData, "PNG", 0, 2, pW, imgHmm, undefined, "FAST");
       return pdf.output('blob');
     }
 
     const pdf = new jsPDF("p", "mm", [pW, pH]);
     if (imgHmm <= pH + 3) {
-      pdf.addImage(imgData, "JPEG", 0, 0, pW, Math.min(imgHmm, pH));
+      pdf.addImage(imgData, "PNG", 0, 0, pW, Math.min(imgHmm, pH), undefined, "FAST");
     } else {
       let heightLeft = imgHmm;
       let position = 0;
-      pdf.addImage(imgData, "JPEG", 0, position, pW, imgHmm);
+      pdf.addImage(imgData, "PNG", 0, position, pW, imgHmm, undefined, "FAST");
       heightLeft -= pH;
       while (heightLeft > 0) {
         position -= pH;
         pdf.addPage([pW, pH]);
-        pdf.addImage(imgData, "JPEG", 0, position, pW, imgHmm);
+        pdf.addImage(imgData, "PNG", 0, position, pW, imgHmm, undefined, "FAST");
         heightLeft -= pH;
       }
     }
     return pdf.output('blob');
-  }, [bill, org]);
+  }, [bill, org, vendor, enhancedLines]);
 
   const fullBillData = useMemo(() => {
     return bill && vendor ? { ...bill, vendors: vendor } : null;
@@ -553,17 +563,22 @@ export default function BillDetailPage() {
             {!canSend && <Lock className="ml-1 h-3.5 w-3.5 text-amber-500" />}
           </Button>
           <Button variant="outline" onClick={() => window.print()}><Printer className="h-4 w-4 mr-1" /> Print</Button>
-          <Button variant="outline" onClick={async () => {
-            const blob = await generatePDFBlob();
-            if (blob) {
-               const url = URL.createObjectURL(blob);
-               const a = document.createElement("a");
-               a.href = url;
-               a.download = `${bill.bill_number || "purchase-invoice"}.pdf`;
-               a.click();
-               URL.revokeObjectURL(url);
+          <Button variant="outline" disabled={downloadingPdf} onClick={async () => {
+            setDownloadingPdf(true);
+            try {
+              const blob = await generatePDFBlob();
+              if (blob) {
+                 const url = URL.createObjectURL(blob);
+                 const a = document.createElement("a");
+                 a.href = url;
+                 a.download = `${bill.bill_number || "purchase-invoice"}.pdf`;
+                 a.click();
+                 URL.revokeObjectURL(url);
+              }
+            } finally {
+              setDownloadingPdf(false);
             }
-          }}><Download className="h-4 w-4 mr-1" /> Download PDF</Button>
+          }}><Download className="h-4 w-4 mr-1" /> {downloadingPdf ? "Generating..." : "Download PDF"}</Button>
           <Button variant="outline" disabled={!(useAppStore.getState().userRole === 'admin' || useAppStore.getState().userRole === 'owner' || useAppStore.getState().userPermissions.includes('whatsapp_access'))} onClick={async () => {
             if (!canSend) {
               toast({
@@ -615,7 +630,7 @@ export default function BillDetailPage() {
         </span>
       </div>
 
-      <div ref={invoiceRef}>
+      <div ref={invoiceRef} className="print:m-0">
           {mappedBillForTemplate && (
             <div className={getDocumentPreviewClass(org?.template_style, org?.template_paper_size)}>
               <StyledInvoiceTemplate org={org} invoice={mappedBillForTemplate} lines={enhancedLines} fmt={fmt} type="bill" taxBreakdown={taxBreakdown} isInterstate={isInterstate} showSignature={billShowSignature} />

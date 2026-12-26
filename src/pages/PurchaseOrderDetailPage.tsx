@@ -14,7 +14,7 @@ import { getDocumentPreviewClass } from "@/lib/document-templates";
 import { getWhatsappTemplate, compileWhatsappMessage, openWhatsappShare } from "@/lib/whatsapp";
 import { useAutoEmailPDF } from "@/hooks/useAutoEmailPDF";
 
-import html2canvas from "html2canvas";
+import { captureElementToCanvas, applyPaperDimensionsToClone } from "@/lib/pdfUtils";
 import { jsPDF } from "jspdf";
 import { useToast } from "@/hooks/use-toast";
 import { buildBrandedEmailHtml } from "@/lib/brand-email-template";
@@ -111,9 +111,13 @@ export default function PurchaseOrderDetailPage() {
     return {
       ...po,
       invoice_number: po.po_number,
+      po_date: po.po_date,
       issue_date: po.po_date,
+      due_date: po.delivery_date || po.due_date,
       total_tax: po.tax_total || po.tax_amount || 0,
+      tax_total: po.tax_total || po.tax_amount || 0,
       total_discount: Number(po.discount || po.total_discount || 0),
+      discount_total: Number(po.discount || po.total_discount || 0),
       adjustment: Number(po.adjustment || 0),
       adjustment_name: po.adjustment_name || "Adjustment",
       shipping_charge: Number(po.shipping_charge || 0),
@@ -121,9 +125,15 @@ export default function PurchaseOrderDetailPage() {
       tds_tcs_type: po.tds_tcs_type || "tds",
       tds_tcs_rate: Number(po.tds_tcs_rate || 0),
       tds_tcs_amount: Number(po.tds_tcs_amount || 0),
+      vendors: vendor
+        ? { ...vendor, tax_number: vendor.gstin || vendor.tax_number || "" }
+        : undefined,
       clients: {
         display_name: vendor?.display_name || vendor?.name || "",
+        company_name: vendor?.company_name || vendor?.display_name || vendor?.name || "",
+        name: vendor?.display_name || vendor?.name || "",
         tax_number: vendor?.gstin || "",
+        gstin: vendor?.gstin || "",
         billing_address: vendor?.billing_address || "",
         email: vendor?.email || "",
         phone: vendor?.phone || ""
@@ -186,9 +196,11 @@ export default function PurchaseOrderDetailPage() {
   };
 
 
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
+
   const generatePDFBlob = useCallback(async (): Promise<Blob | null> => {
     if (!org || !po) return null;
-    const target = invoiceRef.current?.firstElementChild as HTMLElement || invoiceRef.current;
+    const target = (invoiceRef.current?.querySelector(".invoice-printable") as HTMLElement) || (invoiceRef.current?.firstElementChild as HTMLElement) || invoiceRef.current;
     if (!target) return null;
 
     const paperSizes: Record<string, [number, number]> = {
@@ -198,54 +210,49 @@ export default function PurchaseOrderDetailPage() {
     const [pW, pH] = paperSizes[paperKey] || paperSizes.a4;
     const targetPxWidth = Math.round(pW * 3.779528);
     
-    const canvas = await html2canvas(target, {
-      scale: 1,
+    const canvas = await captureElementToCanvas(target, {
+      scale: 2.5,
       useCORS: true,
       logging: false,
       backgroundColor: "#ffffff",
       windowWidth: targetPxWidth,
       onclone: (clonedDoc) => {
-        const el = (clonedDoc.querySelector('.print\\:m-0')?.firstElementChild as HTMLElement) || (clonedDoc.body.firstElementChild as HTMLElement);
-        if (el) {
-          el.style.width = `${targetPxWidth}px`;
-          el.style.maxWidth = `${targetPxWidth}px`;
-          el.style.minWidth = `${targetPxWidth}px`;
-          el.style.boxShadow = "none";
-          el.style.border = "none";
-          el.style.borderRadius = "0";
-          el.style.margin = "0";
-        }
+        const el =
+          (clonedDoc.querySelector(".invoice-printable") as HTMLElement) ||
+          (clonedDoc.querySelector('.print\\:m-0')?.firstElementChild as HTMLElement) ||
+          (clonedDoc.body.firstElementChild as HTMLElement);
+        applyPaperDimensionsToClone(el, pW, pH, paperKey);
       },
     });
 
-    const imgData = canvas.toDataURL("image/jpeg", 0.7);
+    const imgData = canvas.toDataURL("image/png");
     const imgWmm = pW;
     const imgHmm = (canvas.height * imgWmm) / canvas.width;
 
     if (paperKey === "pos80") {
       const pageH = imgHmm + 4;
       const pdf = new jsPDF("p", "mm", [pW, pageH]);
-      pdf.addImage(imgData, "JPEG", 0, 2, pW, imgHmm);
+      pdf.addImage(imgData, "PNG", 0, 2, pW, imgHmm, undefined, "FAST");
       return pdf.output('blob');
     }
 
     const pdf = new jsPDF("p", "mm", [pW, pH]);
     if (imgHmm <= pH + 3) {
-      pdf.addImage(imgData, "JPEG", 0, 0, pW, Math.min(imgHmm, pH));
+      pdf.addImage(imgData, "PNG", 0, 0, pW, Math.min(imgHmm, pH), undefined, "FAST");
     } else {
       let heightLeft = imgHmm;
       let position = 0;
-      pdf.addImage(imgData, "JPEG", 0, position, pW, imgHmm);
+      pdf.addImage(imgData, "PNG", 0, position, pW, imgHmm, undefined, "FAST");
       heightLeft -= pH;
       while (heightLeft > 0) {
         position -= pH;
         pdf.addPage([pW, pH]);
-        pdf.addImage(imgData, "JPEG", 0, position, pW, imgHmm);
+        pdf.addImage(imgData, "PNG", 0, position, pW, imgHmm, undefined, "FAST");
         heightLeft -= pH;
       }
     }
     return pdf.output('blob');
-  }, [po, org]);
+  }, [po, org, mappedLines]);
 
   useAutoEmailPDF({ entityType: "po", entityData: po, lines: mappedLines, generatePDFBlob });
 
@@ -413,7 +420,26 @@ export default function PurchaseOrderDetailPage() {
             {!canSend && <Lock className="ml-1 h-3.5 w-3.5 text-amber-500" />}
           </Button>
           <Button variant="outline" onClick={() => setDuplicateDialogOpen(true)}><Copy className="h-4 w-4 mr-1" /> Duplicate</Button>
-          <Button variant="outline" onClick={handlePrint}><Printer className="h-4 w-4 mr-1" />Print / Download PDF</Button>
+          <Button variant="outline" disabled={downloadingPdf} onClick={async () => {
+            setDownloadingPdf(true);
+            try {
+              const blob = await generatePDFBlob();
+              if (blob) {
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = `${po.po_number || "purchase-order"}.pdf`;
+                a.click();
+                URL.revokeObjectURL(url);
+              }
+            } finally {
+              setDownloadingPdf(false);
+            }
+          }}>
+            {downloadingPdf ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <Download className="h-4 w-4 mr-1" />}
+            {downloadingPdf ? "Generating..." : "Download PDF"}
+          </Button>
+          <Button variant="outline" onClick={handlePrint}><Printer className="h-4 w-4 mr-1" />Print</Button>
           <Button variant="outline" onClick={() => navigate(`/purchase-orders/${id}/edit`)}><Pencil className="h-4 w-4 mr-1" />Edit</Button>
           <Button onClick={() => navigate(`/grns/new?po=${id}`)}><PackageCheck className="h-4 w-4 mr-1" />Receive (GRN)</Button>
         </div>

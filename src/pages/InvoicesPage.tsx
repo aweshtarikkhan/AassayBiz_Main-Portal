@@ -369,14 +369,18 @@ export default function InvoicesPage() {
     }
 
     let totalRestored = 0;
+    let totalAdvRestored = 0;
     for (const id of nonVoidIds) {
       const res = await cancelVoidInvoiceRecord(id, org.id, user?.id);
-      if (res.success) totalRestored += res.restoredCount;
+      if (res.success) {
+        totalRestored += res.restoredCount;
+        totalAdvRestored += res.restoredAdvanceAmount || 0;
+      }
     }
 
     toast({
       title: "Invoices Cancelled / Voided",
-      description: `${nonVoidIds.length} invoice(s) marked as void.${totalRestored > 0 ? ` ${totalRestored} item(s) restored to stock.` : ""}`,
+      description: `${nonVoidIds.length} invoice(s) marked as void.${totalRestored > 0 ? ` ${totalRestored} item(s) restored to stock.` : ""}${totalAdvRestored > 0 ? ` ₹${totalAdvRestored.toLocaleString("en-IN")} advance credit restored.` : ""}`,
     });
     setInvoices(prev => prev.map(i => nonVoidIds.includes(i.id) ? { ...i, status: "void", balance_due: 0 } : i));
     setSelected(new Set());
@@ -394,7 +398,7 @@ export default function InvoicesPage() {
       } else {
         toast({
           title: "Invoice Cancelled / Voided",
-          description: `Invoice ${invoiceToVoid.invoice_number} marked as void.${res.restoredCount > 0 ? ` ${res.restoredCount} item(s) restored to stock.` : ""}`,
+          description: `Invoice ${invoiceToVoid.invoice_number} marked as void.${res.restoredCount > 0 ? ` ${res.restoredCount} item(s) restored to stock.` : ""}${res.restoredAdvanceAmount && res.restoredAdvanceAmount > 0 ? ` ₹${res.restoredAdvanceAmount.toLocaleString("en-IN")} advance credit restored.` : ""}`,
         });
         setInvoices(prev => prev.map(i => i.id === invoiceToVoid.id ? { ...i, status: "void", balance_due: 0 } : i));
         setSingleVoidOpen(false);

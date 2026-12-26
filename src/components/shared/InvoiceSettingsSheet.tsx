@@ -1,6 +1,7 @@
 import { useAppStore } from "@/store/app-store";
 import { supabase } from "@/integrations/supabase/client";
-import { DOCUMENT_TEMPLATES, PAPER_SIZES } from "@/lib/document-templates";
+import { DOCUMENT_TEMPLATES, PAPER_SIZES, getCompatibleTemplatesForOrg } from "@/lib/document-templates";
+import { isRetailOrg } from "@/lib/business-category";
 import { useToast } from "@/hooks/use-toast";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
@@ -80,9 +81,7 @@ export function InvoiceSettingsSheet() {
             <div className="space-y-3">
               <Label className="text-sm font-semibold">Template</Label>
               <div className="grid grid-cols-2 gap-2">
-                {DOCUMENT_TEMPLATES.filter(
-                  (t) => ((t as any).recommendedPaperSize || "a4") === settings.template_paper_size
-                ).map((t) => (
+                {getCompatibleTemplatesForOrg(DOCUMENT_TEMPLATES, settings.template_paper_size, isRetailOrg(org)).map((t) => (
                   <button
                     key={t.id}
                     onClick={() => setSettings({ ...settings, template_style: t.id })}
@@ -109,7 +108,7 @@ export function InvoiceSettingsSheet() {
             <div className="space-y-2">
               <Label className="text-sm font-semibold">Paper Size</Label>
               <Select value={settings.template_paper_size} onValueChange={(v) => {
-                const compatible = DOCUMENT_TEMPLATES.filter((t) => ((t as any).recommendedPaperSize || "a4") === v);
+                const compatible = getCompatibleTemplatesForOrg(DOCUMENT_TEMPLATES, v, isRetailOrg(org));
                 const stillOk = compatible.some((t) => t.id === settings.template_style);
                 setSettings({
                   ...settings,

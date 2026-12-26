@@ -250,7 +250,7 @@ export default function LeadsPage() {
         supabase.from("subscriptions").select("plan_id, status").eq("org_id", org.id).eq("status", "active"),
         supabase.from("crm_team").select("*").eq("org_id", org.id).eq("is_active", true).order("name"),
         fetchOrgLeadStatuses(org.id),
-        (supabase as any).from("activities").select("lead_id, status, completed_at, due_date, due_at, activity_type").eq("org_id", org.id),
+        (supabase as any).from("activities").select("lead_id, status, completed_at, due_at, activity_type").eq("org_id", org.id),
       ]);
       if (leadsErr) toast({ title: "Load failed", description: leadsErr.message, variant: "destructive" });
       setRows(leadsData || []);

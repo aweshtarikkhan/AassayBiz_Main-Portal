@@ -62,7 +62,7 @@ class ErrorBoundary extends React.Component<{ children: React.ReactNode }, { has
         errorStr.includes("unexpected token '<'") ||
         errorStr.includes("chunkloaderror");
 
-      // For any chunk/network/module loading hiccups, show ONLY a subtle loading spinner while silently reloading
+      // For any chunk/network/module loading hiccups, show a loading spinner with a manual Reload button
       if (isChunkOrScriptError) {
         return (
           <div style={{
@@ -82,7 +82,22 @@ class ErrorBoundary extends React.Component<{ children: React.ReactNode }, { has
                 borderRadius: '50%',
                 margin: '0 auto 12px'
               }} />
-              <p style={{ fontSize: '13px', color: '#64748b', margin: 0 }}>Loading workspace...</p>
+              <p style={{ fontSize: '13px', color: '#64748b', margin: '0 0 12px' }}>Loading workspace...</p>
+              <button
+                onClick={() => window.location.reload()}
+                style={{
+                  padding: '6px 14px',
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  backgroundColor: '#2563eb',
+                  color: '#ffffff',
+                  border: 'none',
+                  borderRadius: '6px',
+                  cursor: 'pointer'
+                }}
+              >
+                Reload Page
+              </button>
             </div>
           </div>
         );

@@ -1,5 +1,5 @@
 import React from "react";
-import { OrgSignatureVisual, resolveOrgLogoUrl } from "./OrgBrandingHelpers";
+import { OrgSignatureVisual, resolveOrgLogoUrl, resolvePartyGst, resolveInvoiceBankDetails, PoweredByAassay } from "./OrgBrandingHelpers";
 import { resolveLineTaxRate, computeDocumentTotals } from "@/lib/invoiceCalculations";
 
 interface IndustryA6SlantInvoiceTemplateProps {
@@ -59,7 +59,7 @@ export function IndustryA6SlantInvoiceTemplate({
   const clientAddress = (parsedBillTo && typeof parsedBillTo === "object" ? [parsedBillTo.street, parsedBillTo.city, parsedBillTo.state, parsedBillTo.zip].filter(Boolean).join(", ") : null) || (invoice.clients as any)?.address || "";
   const clientCity = (parsedBillTo && typeof parsedBillTo === "object" ? parsedBillTo.city : null) || extractCity(rawBillToObj) || (invoice.clients as any)?.city || "";
   const clientState = (parsedBillTo && typeof parsedBillTo === "object" ? parsedBillTo.state : null) || (invoice.clients as any)?.state || "";
-  const clientGstin = (invoice.clients as any)?.gstin || (invoice.clients as any)?.tax_number || (invoice as any)?.client_gstin || "";
+  const clientGstin = resolvePartyGst(invoice, parsedBillTo);
 
   const referredBy = (invoice?.metadata as any)?.referred_by;
   const referredByLabel = (invoice?.metadata as any)?.referred_by_label || "Referred By";
@@ -109,16 +109,23 @@ export function IndustryA6SlantInvoiceTemplate({
     }
   };
 
-  const invoiceDate = formatDate(invoice.issue_date || invoice.created_at || new Date().toISOString());
-  const dueDate = formatDate(invoice.due_date);
+  const invoiceDate = formatDate(
+    type === "estimate"
+      ? invoice.estimate_date || invoice.issue_date || invoice.created_at
+      : type === "po"
+      ? invoice.po_date || invoice.issue_date || invoice.created_at
+      : type === "bill"
+      ? invoice.bill_date || invoice.issue_date || invoice.created_at
+      : invoice.issue_date || invoice.created_at || new Date().toISOString()
+  );
+  const dueDate = formatDate(type === "estimate" ? invoice.expiry_date || invoice.due_date : invoice.due_date);
 
-  // Bank Info resolution
-  const invBank = invoice?.bank_details ? (typeof invoice.bank_details === "string" ? (() => { try { return JSON.parse(invoice.bank_details); } catch { return null; } })() : invoice.bank_details) : null;
-  const orgBank = org?.bank_details ? (typeof org.bank_details === "string" ? (() => { try { return JSON.parse(org.bank_details); } catch { return null; } })() : org.bank_details) : null;
-
-  const bankName = invBank?.bank_name || orgBank?.bank_name || org?.bank_name || org?.template_bank_name || "";
-  const accNo = invBank?.bank_account_number || invBank?.account_number || invBank?.account_no || orgBank?.bank_account_number || orgBank?.account_no || orgBank?.acc_no || org?.bank_account_number || org?.bank_account_no || org?.bank_acc_number || org?.template_bank_account_no || "";
-  const ifsc = invBank?.bank_ifsc || invBank?.ifsc || orgBank?.bank_ifsc || orgBank?.ifsc || org?.bank_ifsc || org?.template_bank_ifsc || "";
+  // Bank Info resolution (single source of truth)
+  const resolvedBank = resolveInvoiceBankDetails(org, invoice);
+  const bankName = resolvedBank.bankName;
+  const accNo = resolvedBank.bankAccountNumber;
+  const ifsc = resolvedBank.bankIfsc;
+  const showBankSection = type !== "po" && resolvedBank.showBank && Boolean(bankName || accNo || ifsc);
 
   // Tax breakdown
   const avgRate = lines.length > 0 ? lines[0]?.tax_rate || 18 : 18;
@@ -127,7 +134,7 @@ export function IndustryA6SlantInvoiceTemplate({
   const igstAmount = effectiveIsInterstate ? totalTaxAmt : 0;
 
   return (
-    <div className="w-full max-w-[105mm] mx-auto bg-white text-slate-900 p-3 font-sans text-[8px] leading-tight select-none border border-slate-300 shadow-sm relative overflow-hidden print:border-none print:shadow-none print:p-0">
+    <div className="invoice-printable w-full max-w-[105mm] min-h-[148mm] flex flex-col mx-auto bg-white text-slate-900 p-3 font-sans text-[8px] leading-tight select-none border border-slate-300 shadow-sm relative overflow-hidden print:border-none print:shadow-none print:p-0">
       {/* Top Navy Banner with Orange Slant Accents */}
       <div className="relative bg-[#0f2347] text-white px-3 py-2 flex items-center justify-between rounded-t-sm mb-2 overflow-hidden">
         <div className="flex items-center gap-2">
@@ -145,8 +152,8 @@ export function IndustryA6SlantInvoiceTemplate({
       {/* From & Invoice Details */}
       <div className="flex justify-between items-start gap-2 mb-2 px-0.5">
         <div className="flex-1 text-[7.5px] text-slate-700 space-y-0.5">
-          {resolveOrgLogoUrl(org) && (
-            <img src={resolveOrgLogoUrl(org)!} alt={org?.name || "Logo"} className="h-7 max-w-[90px] object-contain mb-1" />
+          {resolveOrgLogoUrl(org, invoice) && (
+            <img src={resolveOrgLogoUrl(org, invoice)!} alt={org?.name || "Logo"} className="h-7 max-w-[90px] object-contain mb-1" />
           )}
           <div className="font-bold text-[#0f2347] text-[8px]">From:</div>
           <div className="font-black text-[9.5px] text-[#0f2347] uppercase tracking-tight">{org?.name || "Your Business Name"}</div>
@@ -252,7 +259,10 @@ export function IndustryA6SlantInvoiceTemplate({
                 <tr key={idx} className="border-b border-slate-200">
                   <td className="py-1 px-1 text-center font-medium text-slate-600 border-r border-slate-200">{idx + 1}</td>
                   <td className="py-1 px-1.5 text-left font-medium text-slate-900 border-r border-slate-200">
-                    <div>{l.description || l.item_name || "Item"}</div>
+                    <div>{l.name || l.items?.name || l.item?.name || l.item_name || l.description || "Item"}</div>
+                    {l.name && l.description && l.description !== l.name && (
+                      <div className="text-[6.5px] text-slate-500 whitespace-pre-wrap">{l.description}</div>
+                    )}
                     {l.batch_number && <div className="text-[6.5px] text-slate-500 font-mono">Batch: {l.batch_number}</div>}
                   </td>
                   <td className="py-1 px-1 text-center font-semibold text-slate-800 border-r border-slate-200">{l.quantity} {l.unit || ""}</td>
@@ -269,14 +279,18 @@ export function IndustryA6SlantInvoiceTemplate({
       <div className="grid grid-cols-2 gap-2 mb-2 items-start">
         {/* Bank Details */}
         <div className="text-[7px]">
-          <div className="inline-block bg-[#0f2347] text-white text-[7px] font-bold px-2 py-0.5 rounded-full mb-1 uppercase tracking-wider">
-            Bank Details (Optional)
-          </div>
-          <div className="space-y-0.5 pl-0.5 text-slate-700">
-            <div className="flex gap-1 border-b border-dotted border-slate-300 pb-0.5"><span className="font-semibold min-w-[50px]">Bank Name :</span><span className="flex-1 truncate">{bankName || "- -"}</span></div>
-            <div className="flex gap-1 border-b border-dotted border-slate-300 pb-0.5"><span className="font-semibold min-w-[50px]">A/C No. :</span><span className="font-mono flex-1 truncate">{accNo || "- -"}</span></div>
-            <div className="flex gap-1 border-b border-dotted border-slate-300 pb-0.5"><span className="font-semibold min-w-[50px]">IFSC Code :</span><span className="font-mono flex-1 truncate">{ifsc || "- -"}</span></div>
-          </div>
+          {showBankSection && (
+            <>
+              <div className="inline-block bg-[#0f2347] text-white text-[7px] font-bold px-2 py-0.5 rounded-full mb-1 uppercase tracking-wider">
+                Bank Details
+              </div>
+              <div className="space-y-0.5 pl-0.5 text-slate-700">
+                {bankName && <div className="flex gap-1 border-b border-dotted border-slate-300 pb-0.5"><span className="font-semibold min-w-[50px]">Bank Name :</span><span className="flex-1 truncate">{bankName}</span></div>}
+                {accNo && <div className="flex gap-1 border-b border-dotted border-slate-300 pb-0.5"><span className="font-semibold min-w-[50px]">A/C No. :</span><span className="font-mono flex-1 truncate">{accNo}</span></div>}
+                {ifsc && <div className="flex gap-1 border-b border-dotted border-slate-300 pb-0.5"><span className="font-semibold min-w-[50px]">IFSC Code :</span><span className="font-mono flex-1 truncate">{ifsc}</span></div>}
+              </div>
+            </>
+          )}
         </div>
 
         {/* Totals Box */}
@@ -381,12 +395,16 @@ export function IndustryA6SlantInvoiceTemplate({
         </div>
       </div>
 
-      {/* Bottom Footer Slant Ribbon */}
-      <div className="relative h-2 bg-[#0f2347] rounded-b-sm overflow-hidden flex justify-end items-center px-2">
-        <div className="flex space-x-1">
-          <span className="w-2 h-4 bg-white/40 transform -skew-x-[25deg]" />
-          <span className="w-2.5 h-4 bg-[#f58220] transform -skew-x-[25deg]" />
+      {/* Bottom Footer Slant Ribbon & Powered By (Pinned Footer) */}
+      <div className="mt-auto pt-2">
+        <div className="relative bg-[#0f2347] text-white px-2.5 py-1 rounded-b-sm overflow-hidden flex justify-between items-center">
+          <span className="text-[7px] font-bold tracking-wide">Thank you for your business!</span>
+          <div className="flex space-x-1">
+            <span className="w-2 h-3.5 bg-white/40 transform -skew-x-[25deg]" />
+            <span className="w-2.5 h-3.5 bg-[#f58220] transform -skew-x-[25deg]" />
+          </div>
         </div>
+        <PoweredByAassay compact withTopBorder={false} className="pt-1" />
       </div>
     </div>
   );

@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { formatSequenceNumber } from "@/lib/utils";
+import { pickDefaultBankAccount, mapBankAccountToFields, persistDefaultBankAccount } from "@/lib/bank-defaults";
 import { useAppStore } from "@/store/app-store";
 import { INDIAN_GST_SLABS } from "@/lib/constants";
 import { extractEntityState } from "@/lib/gst";
@@ -200,6 +201,7 @@ export default function EstimateBuilderPage() {
   const navigate = useNavigate();
   const { id } = useParams();
   const org = useAppStore((s) => s.organization);
+  const setOrganization = useAppStore((s) => s.setOrganization);
   const { toast } = useToast();
 
   const [clients, setClients] = useState<any[]>([]);
@@ -283,7 +285,7 @@ export default function EstimateBuilderPage() {
       if (!id) {
         const { data: freshOrg } = await supabase
           .from("organizations")
-          .select("estimate_prefix, estimate_next_number, default_notes, default_terms")
+          .select("estimate_prefix, estimate_next_number, default_notes, default_terms, bank_name, bank_account_name, bank_account_number, bank_ifsc, bank_branch, bank_details_enabled, upi_id, name, invoice_preferences")
           .eq("id", org.id)
           .single();
         const prefix = freshOrg?.estimate_prefix || org.estimate_prefix || "EST";
@@ -309,10 +311,44 @@ export default function EstimateBuilderPage() {
         setEstimateNumber(formatSequenceNumber(prefix, num, "EST"));
         setNotes(freshOrg?.default_notes || org.default_notes || "");
         setTerms(freshOrg?.default_terms || org.default_terms || "");
+
+        const effectivePrefs = (freshOrg as any)?.invoice_preferences || (org as any)?.invoice_preferences;
+        const targetAcc = pickDefaultBankAccount(allBankAccounts, { ...org, ...(freshOrg || {}), invoice_preferences: effectivePrefs });
+        if (targetAcc && (targetAcc.bank_name || targetAcc.account_number)) {
+          const fields = mapBankAccountToFields(targetAcc, freshOrg?.name || org.name || "");
+          setSelectedBankAccountId(targetAcc.id);
+          setBankName(fields.bankName);
+          setBankAccountName(fields.bankAccountName);
+          setBankAccountNumber(fields.bankAccountNumber);
+          setBankIfsc(fields.bankIfsc);
+          setBankBranch(fields.bankBranch);
+          setBankUpiId(fields.bankUpiId);
+          const shouldShow = freshOrg?.bank_details_enabled !== false && effectivePrefs?.pdf_show_bank_details !== false && effectivePrefs?.show_bank_details !== false;
+          setShowBankDetails(shouldShow);
+        } else if (freshOrg && (freshOrg.bank_name || freshOrg.bank_account_number)) {
+          setBankName(freshOrg.bank_name || "");
+          setBankAccountName(freshOrg.bank_account_name || freshOrg.name || org.name || "");
+          setBankAccountNumber(freshOrg.bank_account_number || "");
+          setBankIfsc(freshOrg.bank_ifsc || "");
+          setBankBranch(freshOrg.bank_branch || "");
+          setBankUpiId(freshOrg.upi_id || org.upi_id || "");
+          setShowBankDetails(freshOrg.bank_details_enabled !== false && effectivePrefs?.pdf_show_bank_details !== false);
+        }
       }
     };
     fetchData();
   }, [org?.id, id]);
+
+  useEffect(() => {
+    if (selectedBankAccountId || savedBankAccounts.length === 0) return;
+    if (!bankAccountNumber && !bankName) return;
+    const matched = savedBankAccounts.find((a: any) =>
+      (bankAccountNumber && a.account_number === bankAccountNumber) ||
+      (bankIfsc && a.ifsc && a.ifsc.toLowerCase() === bankIfsc.toLowerCase()) ||
+      (bankName && a.bank_name === bankName)
+    );
+    if (matched) setSelectedBankAccountId(matched.id);
+  }, [savedBankAccounts, selectedBankAccountId, bankAccountNumber, bankIfsc, bankName]);
 
   useEffect(() => {
     if (issueDate) {
@@ -479,15 +515,16 @@ export default function EstimateBuilderPage() {
   const handleBankAccountSelect = (accountId: string) => {
     const acc = savedBankAccounts.find((a: any) => a.id === accountId);
     if (acc) {
+      const fields = mapBankAccountToFields(acc, org?.name || "");
       setSelectedBankAccountId(accountId);
-      setBankName(acc.bank_name || "");
-      const parsedNotes = acc.notes ? (() => { try { return JSON.parse(acc.notes); } catch { return {}; } })() : {};
-      setBankAccountName(parsedNotes.account_holder_name || acc.name || "");
-      setBankAccountNumber(acc.account_number || "");
-      setBankIfsc(acc.ifsc || "");
-      setBankBranch(parsedNotes.branch || "");
-      setBankUpiId(acc.upi_id || "");
+      setBankName(fields.bankName);
+      setBankAccountName(fields.bankAccountName);
+      setBankAccountNumber(fields.bankAccountNumber);
+      setBankIfsc(fields.bankIfsc);
+      setBankBranch(fields.bankBranch);
+      setBankUpiId(fields.bankUpiId);
       setShowBankDetails(true);
+      persistDefaultBankAccount(org, setOrganization, acc).catch(() => {});
     }
   };
 

@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { formatSequenceNumber } from "@/lib/utils";
+import { pickDefaultBankAccount, mapBankAccountToFields, persistDefaultBankAccount } from "@/lib/bank-defaults";
 import { useAppStore } from "@/store/app-store";
 import { useAuth } from "@/lib/auth";
 import { logAudit } from "@/lib/audit";
@@ -478,6 +479,7 @@ export default function BillBuilderPage() {
   const queryGrnId = searchParams.get("grn");
   const [linkedGrnId, setLinkedGrnId] = useState<string | null>(null);
   const org = useAppStore((s) => s.organization);
+  const setOrganization = useAppStore((s) => s.setOrganization);
   const { toast } = useToast();
   const billPref = (org?.invoice_preferences as any) || {};
   const [prefShowTerms, setPrefShowTerms] = useState<boolean>(billPref.bill_show_terms !== false);
@@ -622,15 +624,16 @@ export default function BillBuilderPage() {
     }
     const acc = savedBankAccounts.find(a => a.id === accountId);
     if (acc) {
+      const fields = mapBankAccountToFields(acc, org?.name || "");
       setSelectedBankAccountId(accountId);
-      setBankName(acc.bank_name || "");
-      const parsedNotes = acc.notes ? (() => { try { return JSON.parse(acc.notes); } catch { return {}; } })() : {};
-      setBankAccountName(parsedNotes.account_holder_name || acc.name || "");
-      setBankAccountNumber(acc.account_number || "");
-      setBankIfsc(acc.ifsc || "");
-      setBankBranch(parsedNotes.branch || "");
-      setBankUpiId(acc.upi_id || "");
+      setBankName(fields.bankName);
+      setBankAccountName(fields.bankAccountName);
+      setBankAccountNumber(fields.bankAccountNumber);
+      setBankIfsc(fields.bankIfsc);
+      setBankBranch(fields.bankBranch);
+      setBankUpiId(fields.bankUpiId);
       setIncludeBankDetails(true);
+      persistDefaultBankAccount(org, setOrganization, acc).catch(() => {});
     }
   };
 
@@ -727,21 +730,18 @@ export default function BillBuilderPage() {
           setBillPdfShowBatchNo(freshPrefs.bill_pdf_show_batch_no !== false);
         }
 
-        // Auto-select Default / Primary Bank Account
-        const defaultBankId = freshPrefs?.default_bank_account_id;
-        const targetAcc = (allBankAccounts || []).find((a: any) => a.id === defaultBankId) ||
-          (allBankAccounts || []).find((a: any) => a.account_number === freshOrg?.bank_account_number) ||
-          ((allBankAccounts || [])[0]);
+        // Auto-select Default / Primary Bank Account (matches Settings > Invoices)
+        const targetAcc = pickDefaultBankAccount(allBankAccounts, { ...org, ...(freshOrg || {}), invoice_preferences: freshPrefs });
 
         if (targetAcc) {
+          const fields = mapBankAccountToFields(targetAcc, freshOrg?.name || org.name || "");
           setSelectedBankAccountId(targetAcc.id);
-          const parsedNotes = targetAcc.notes ? (() => { try { return JSON.parse(targetAcc.notes); } catch { return {}; } })() : {};
-          setBankName(targetAcc.bank_name || "");
-          setBankAccountName(parsedNotes.account_holder_name || targetAcc.name || freshOrg?.name || org.name || "");
-          setBankAccountNumber(targetAcc.account_number || "");
-          setBankIfsc(targetAcc.ifsc || "");
-          setBankBranch(parsedNotes.branch || "");
-          setBankUpiId(targetAcc.upi_id || freshOrg?.upi_id || org.upi_id || "");
+          setBankName(fields.bankName);
+          setBankAccountName(fields.bankAccountName);
+          setBankAccountNumber(fields.bankAccountNumber);
+          setBankIfsc(fields.bankIfsc);
+          setBankBranch(fields.bankBranch);
+          setBankUpiId(fields.bankUpiId);
         } else if (freshOrg && (freshOrg.bank_name || freshOrg.bank_account_number)) {
           setBankName(freshOrg.bank_name || "");
           setBankAccountName(freshOrg.bank_account_name || freshOrg.name || org.name || "");
@@ -1043,12 +1043,16 @@ export default function BillBuilderPage() {
 
   const cleanTdsTcsRate = Math.max(0, parseFloat(String(tdsTcsRate)) || 0);
   const isTds = Boolean(tdsTcsApplicable && tdsTcsType === "tds" && cleanTdsTcsRate > 0);
-  const tdsFactor = isTds ? (1 - cleanTdsTcsRate / 100) : 1;
-  const effectiveLineRatio = discountRatio * tdsFactor;
+  const effectiveLineRatio = discountRatio;
   
   // Calculate item-wise totals
   const calculatedLines = lines.map(line => calculateLine(line, effectiveLineRatio));
-  const subtotal = calculatedLines.reduce((s, l) => s + ((Number(l.quantity) || 0) * (Number(l.rate) || 0)), 0);
+  const subtotal = calculatedLines.reduce((s, l) => {
+    const lineAmt = (Number(l.quantity) || 0) * (Number(l.rate) || 0);
+    const d = Math.max(0, Number(l.discount) || 0);
+    const itemDisc = l.discount_type === "percentage" ? lineAmt * (d / 100) : d;
+    return s + Math.max(0, lineAmt - itemDisc);
+  }, 0);
   
   // Aggregate Taxes
   const taxBreakdownMap: Record<string, { id: string, name: string, rate: number, amount: number }> = {};
@@ -1056,9 +1060,10 @@ export default function BillBuilderPage() {
   let maxTaxRate = 0;
   calculatedLines.forEach(line => {
     if (line.tax_id && line.tax_amount > 0) {
+      const slab = INDIAN_GST_SLABS.find(s => s.id === line.tax_id);
       const tax = taxRates.find((t: any) => t.id === line.tax_id);
-      if (tax) {
-        const rate = Number(tax.rate);
+      const rate = slab ? slab.rate : (tax ? Number(tax.rate) : 0);
+      if (rate > 0) {
         if (rate > maxTaxRate) maxTaxRate = rate;
         if (isInterstate) {
           const key = `IGST_${rate}`;
@@ -1081,7 +1086,7 @@ export default function BillBuilderPage() {
   const baseAmountBeforeTds = discountedSubtotal + cleanExpenses + cleanShipping;
 
   if (maxTaxRate > 0 && (cleanShipping > 0 || cleanExpenses > 0)) {
-    const extraTaxBase = (cleanShipping + cleanExpenses) * tdsFactor;
+    const extraTaxBase = cleanShipping + cleanExpenses;
     const extraTaxAmount = extraTaxBase * (maxTaxRate / 100);
     if (extraTaxAmount > 0) {
       if (isInterstate) {
@@ -1102,22 +1107,17 @@ export default function BillBuilderPage() {
   const taxBreakdown = Object.values(taxBreakdownMap);
   const totalTax = taxBreakdown.reduce((s, t) => s + t.amount, 0);
 
-  // TDS is calculated BEFORE GST on Base Value and DEDUCTED (-)
   const tdsAmount = isTds ? (baseAmountBeforeTds * cleanTdsTcsRate) / 100 : 0;
-
-  // Taxable Amount (Net Basic Value after Discount and TDS)
-  const taxableAmount = Math.max(0, baseAmountBeforeTds - tdsAmount);
-
-  // Total with GST (Net Taxable Amount + GST)
+  const taxableAmount = Math.max(0, baseAmountBeforeTds);
   const totalWithGst = taxableAmount + totalTax;
 
-  // TCS is calculated AFTER GST on Total Value with GST (Net Taxable Amount + GST) and ADDED (+)
+  // TCS is calculated AFTER GST on Total Value with GST and ADDED (+)
   const tcsAmount = (tdsTcsApplicable && tdsTcsType === "tcs")
     ? (totalWithGst * cleanTdsTcsRate) / 100
     : 0;
 
   const tdsTcsAmount = isTds ? tdsAmount : tcsAmount;
-  const rawTotalBeforeRoundOff = totalWithGst + tcsAmount;
+  const rawTotalBeforeRoundOff = Math.max(0, totalWithGst + tcsAmount - tdsAmount);
   let finalAdjustment = adjustment;
   if (autoRoundOff) {
     const rounded = Math.round(rawTotalBeforeRoundOff);
@@ -1578,15 +1578,6 @@ export default function BillBuilderPage() {
     document.addEventListener("keydown", handler);
     return () => document.removeEventListener("keydown", handler);
   }, [vendorId, lines, subtotal]);
-
-  // Auto-save every 60s
-  useEffect(() => {
-    if (!vendorId || !lines.some((l) => l.name.trim())) return;
-    const interval = setInterval(() => {
-      if (id) handleSave("draft");
-    }, 60000);
-    return () => clearInterval(interval);
-  }, [id, vendorId, lines]);
 
   return (
     <div className="space-y-6 max-w-5xl mx-auto">

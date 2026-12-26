@@ -61,6 +61,14 @@ import {
   AlertTriangle
 } from "lucide-react";
 import { format, parseISO } from "date-fns";
+import {
+  type ClaimReceiptItem,
+  collectClaimReceipts,
+  collectOutstationTripReceipts,
+  extractReceiptUrls,
+  getReceiptFieldTheme,
+} from "@/lib/expense-receipts";
+import { ReceiptViewerDialog, InlineReceiptStrip } from "@/components/expenses/ReceiptViewerDialog";
 
 export interface ExpenseItem {
   id: string;
@@ -203,7 +211,44 @@ export default function HRExpensesPage() {
 
   // Dialogs
   const [selectedExpense, setSelectedExpense] = useState<ExpenseItem | null>(null);
-  const [receiptModalUrl, setReceiptModalUrl] = useState<string | null>(null);
+  const [viewerState, setViewerState] = useState<{
+    open: boolean;
+    receipts: ClaimReceiptItem[];
+    index: number;
+    claimNumber?: string | null;
+    employeeName?: string | null;
+  }>({ open: false, receipts: [], index: 0 });
+
+  const openClaimReceipts = (
+    exp: ExpenseItem,
+    targetUrl?: string,
+    targetFieldKey?: string,
+    targetTripIdx?: number
+  ) => {
+    const list = collectClaimReceipts(exp, getNormalizedEntries(exp));
+    if (list.length === 0) return;
+    let idx = 0;
+    if (targetUrl) {
+      const exact = list.findIndex(
+        (r) =>
+          r.url === targetUrl &&
+          (targetFieldKey === undefined || r.fieldKey === targetFieldKey) &&
+          (targetTripIdx === undefined || r.tripIndex === targetTripIdx)
+      );
+      if (exact >= 0) idx = exact;
+      else {
+        const byUrl = list.findIndex((r) => r.url === targetUrl);
+        if (byUrl >= 0) idx = byUrl;
+      }
+    }
+    setViewerState({
+      open: true,
+      receipts: list,
+      index: idx,
+      claimNumber: exp.claim_number || null,
+      employeeName: exp.employees?.name || "Employee",
+    });
+  };
   const [rejectModalOpen, setRejectModalOpen] = useState(false);
   const [rejectReason, setRejectReason] = useState("");
   const [actionLoading, setActionLoading] = useState(false);
@@ -1100,7 +1145,10 @@ export default function HRExpensesPage() {
       e.approved_amount || e.amount,
       e.status,
       `"${(e.description || "").replace(/"/g, '""')}"`,
-      e.receipt_url || "",
+      `"${collectClaimReceipts(e, getNormalizedEntries(e))
+        .map((r) => `[${r.tripLabel} - ${r.fieldLabel}] ${r.url}`)
+        .join(" | ")
+        .replace(/"/g, '""')}"`,
       `"${e.payment_ref_no || ""}"`,
     ]);
 
@@ -1346,8 +1394,8 @@ export default function HRExpensesPage() {
           break;
         }
         case "receipt": {
-          const recA = a.receipt_url ? 1 : 0;
-          const recB = b.receipt_url ? 1 : 0;
+          const recA = collectClaimReceipts(a, getNormalizedEntries(a)).length;
+          const recB = collectClaimReceipts(b, getNormalizedEntries(b)).length;
           comparison = recA - recB;
           break;
         }
@@ -1712,19 +1760,22 @@ export default function HRExpensesPage() {
                           <span className="font-bold text-slate-900 text-base">₹{Number(exp.amount).toLocaleString("en-IN")}</span>
                         </TableCell>
                         <TableCell className="text-center">
-                          {exp.receipt_url ? (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={(e) => { e.stopPropagation(); setReceiptModalUrl(exp.receipt_url!); }}
-                              className="h-8 w-8 p-0 text-indigo-600 hover:text-indigo-800 hover:bg-indigo-50"
-                              title="View uploaded receipt / bill"
-                            >
-                              <Eye className="h-4 w-4" />
-                            </Button>
-                          ) : (
-                            <span className="text-xs text-slate-400">—</span>
-                          )}
+                          {(() => {
+                            const recs = collectClaimReceipts(exp, rowEntries);
+                            if (recs.length === 0) return <span className="text-xs text-slate-400">—</span>;
+                            const fieldsSummary = Array.from(new Set(recs.map((r) => r.shortLabel))).join(", ");
+                            return (
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={(e) => { e.stopPropagation(); openClaimReceipts(exp); }}
+                                className="h-7 px-2 text-[11px] gap-1 text-indigo-700 border-indigo-200 bg-indigo-50/70 hover:bg-indigo-100 font-semibold whitespace-nowrap"
+                                title={`View ${recs.length} bill${recs.length > 1 ? "s" : ""}: ${fieldsSummary}`}
+                              >
+                                <Eye className="h-3 w-3" /> {recs.length} {recs.length === 1 ? "Bill" : "Bills"}
+                              </Button>
+                            );
+                          })()}
                         </TableCell>
                         <TableCell className="text-right">
                           <div className="flex items-center justify-end gap-1.5">
@@ -2128,18 +2179,22 @@ export default function HRExpensesPage() {
                           {getStatusBadge(exp.status)}
                         </TableCell>
                         <TableCell className="text-center">
-                          {exp.receipt_url ? (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={(e) => { e.stopPropagation(); setReceiptModalUrl(exp.receipt_url!); }}
-                              className="h-7 w-7 p-0 text-indigo-600 hover:text-indigo-800"
-                            >
-                              <Eye className="h-4 w-4" />
-                            </Button>
-                          ) : (
-                            <span className="text-xs text-slate-300">—</span>
-                          )}
+                          {(() => {
+                            const recs = collectClaimReceipts(exp, rowEntries);
+                            if (recs.length === 0) return <span className="text-xs text-slate-300">—</span>;
+                            const fieldsSummary = Array.from(new Set(recs.map((r) => r.shortLabel))).join(", ");
+                            return (
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={(e) => { e.stopPropagation(); openClaimReceipts(exp); }}
+                                className="h-7 px-2 text-[11px] gap-1 text-indigo-700 border-indigo-200 bg-indigo-50/70 hover:bg-indigo-100 font-semibold whitespace-nowrap"
+                                title={`View ${recs.length} bill${recs.length > 1 ? "s" : ""}: ${fieldsSummary}`}
+                              >
+                                <Eye className="h-3 w-3" /> {recs.length}
+                              </Button>
+                            );
+                          })()}
                         </TableCell>
                         <TableCell className="text-right" onClick={(e) => e.stopPropagation()}>
                           {exp.status === "rejected" ? (
@@ -2670,33 +2725,16 @@ export default function HRExpensesPage() {
         )}
       </Tabs>
 
-      {/* MODAL 1: VIEW RECEIPT */}
-      <Dialog open={!!receiptModalUrl} onOpenChange={(open) => !open && setReceiptModalUrl(null)}>
-        <DialogContent className="max-w-2xl max-h-[85vh] p-0 overflow-hidden flex flex-col">
-          <DialogHeader className="p-4 border-b">
-            <DialogTitle className="text-base font-bold flex items-center justify-between">
-              Uploaded Bill / Receipt
-              {receiptModalUrl && (
-                <a
-                  href={receiptModalUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="text-xs font-normal text-indigo-600 flex items-center gap-1 hover:underline"
-                >
-                  Open in New Tab <ExternalLink className="h-3 w-3" />
-                </a>
-              )}
-            </DialogTitle>
-          </DialogHeader>
-          <div className="p-4 flex-1 overflow-auto flex items-center justify-center bg-slate-900/5">
-            {receiptModalUrl?.toLowerCase().includes(".pdf") ? (
-              <iframe src={receiptModalUrl} className="w-full h-[60vh] border rounded" />
-            ) : (
-              <img src={receiptModalUrl || ""} alt="Receipt" className="max-h-[65vh] object-contain rounded shadow" />
-            )}
-          </div>
-        </DialogContent>
-      </Dialog>
+      {/* MODAL 1: FULL-BILL RECEIPT VIEWER (Grouped by Trip & Field with Zoom, Prev/Next & Download) */}
+      <ReceiptViewerDialog
+        open={viewerState.open}
+        onClose={() => setViewerState((prev) => ({ ...prev, open: false }))}
+        receipts={viewerState.receipts}
+        activeIndex={viewerState.index}
+        onChangeIndex={(idx) => setViewerState((prev) => ({ ...prev, index: idx }))}
+        claimNumber={viewerState.claimNumber}
+        employeeName={viewerState.employeeName}
+      />
 
       {/* MODAL 2: REJECT REASON */}
       <Dialog open={rejectModalOpen} onOpenChange={setRejectModalOpen}>
@@ -2816,7 +2854,7 @@ export default function HRExpensesPage() {
       </Dialog>
       {/* MODAL 5: UNIFIED CLAIM DETAILS, BREAKDOWN & ACTIVITY HISTORY */}
       <Dialog open={!!selectedOutstationItem} onOpenChange={(open) => !open && setSelectedOutstationItem(null)}>
-        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
+        <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="text-lg font-bold flex items-center gap-2 text-indigo-950">
               {selectedOutstationItem?.expense_type === "outstation" ? (
@@ -2839,6 +2877,7 @@ export default function HRExpensesPage() {
 
           {selectedOutstationItem && (() => {
             const modalEntries = getNormalizedEntries(selectedOutstationItem);
+            const allClaimReceipts = collectClaimReceipts(selectedOutstationItem, modalEntries);
             return (
             <div className="space-y-4 pt-2">
               {/* Employee Summary */}
@@ -2889,6 +2928,22 @@ export default function HRExpensesPage() {
                         : selectedOutstationItem.category_name || "Expense"}
                     </span>
                   </div>
+                  <div className="col-span-2 sm:col-span-3 flex items-center justify-between gap-2 pt-2 border-t border-indigo-100 flex-wrap">
+                    <span className="text-slate-600 font-semibold">
+                      Total Attached Bills: <b className="text-indigo-900">{allClaimReceipts.length}</b>{" "}
+                      {allClaimReceipts.length === 0 ? "(No bills uploaded)" : "— each shown under its exact Trip / Field below"}
+                    </span>
+                    {allClaimReceipts.length > 0 && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={() => openClaimReceipts(selectedOutstationItem)}
+                        className="h-7 text-xs px-2.5 gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold"
+                      >
+                        <Eye className="h-3.5 w-3.5" /> View All Bills ({allClaimReceipts.length})
+                      </Button>
+                    )}
+                  </div>
                 </div>
               </div>
 
@@ -2927,16 +2982,26 @@ export default function HRExpensesPage() {
                             <span className="font-bold text-slate-900 text-sm">
                               ₹{Number(entry.amount || 0).toLocaleString("en-IN")}
                             </span>
-                            {entry.receipt_url && (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                onClick={() => setReceiptModalUrl(entry.receipt_url)}
-                                className="h-7 text-xs gap-1 text-indigo-700 border-indigo-200 hover:bg-indigo-50"
-                              >
-                                <Eye className="h-3.5 w-3.5" /> View Receipt
-                              </Button>
-                            )}
+                            {(() => {
+                              const eRecs = allClaimReceipts.filter((r) => r.tripIndex === idx);
+                              if (eRecs.length === 0) {
+                                return (
+                                  <Badge variant="outline" className="text-[10px] text-slate-400 border-slate-200">
+                                    No Bill
+                                  </Badge>
+                                );
+                              }
+                              return (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => openClaimReceipts(selectedOutstationItem, eRecs[0].url, eRecs[0].fieldKey, idx)}
+                                  className="h-7 text-xs gap-1 text-indigo-700 border-indigo-200 hover:bg-indigo-50"
+                                >
+                                  <Eye className="h-3.5 w-3.5" /> {eRecs.length} {eRecs.length === 1 ? "Bill" : "Bills"}
+                                </Button>
+                              );
+                            })()}
                           </div>
                         </div>
                         {(entry.travel_from || entry.travel_to) && (
@@ -2951,6 +3016,10 @@ export default function HRExpensesPage() {
                             {entry.description}
                           </div>
                         )}
+                        <InlineReceiptStrip
+                          receipts={allClaimReceipts.filter((r) => r.tripIndex === idx)}
+                          onOpenReceipt={(item) => openClaimReceipts(selectedOutstationItem, item.url, item.fieldKey, item.tripIndex)}
+                        />
                       </div>
                     );
                   })}
@@ -2989,161 +3058,182 @@ export default function HRExpensesPage() {
                           </span>
                         </div>
 
-                        <div className="space-y-2">
+                        {(() => {
+                          const tripReceipts = collectOutstationTripReceipts(trip, tripIdx);
+                          const byField = (fk: ClaimReceiptItem["fieldKey"], exactLabel?: string) =>
+                            tripReceipts.filter(
+                              (r) => r.fieldKey === fk && (!exactLabel || r.fieldLabel === exactLabel)
+                            );
+                          const travelRecs = byField("travel");
+                          const hotelRecs = byField("hotel");
+                          const foodRecs = byField("food");
+                          const otherRecs = byField("other");
+                          const extraLegacyRecs = tripReceipts.filter((r) => r.fieldKey === "legacy");
+                          return (
+                        <div className="space-y-2.5">
                           {/* 1. Travel Fare */}
-                          <div className="p-2.5 border rounded-xl bg-white flex items-center justify-between">
-                            <div className="flex items-center gap-2.5">
-                              <div className="p-2 bg-blue-50 text-blue-700 rounded-lg">
-                                <Plane className="h-4 w-4" />
+                          <div className="p-3 border border-blue-200/80 rounded-xl bg-white space-y-2">
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                              <div className="flex items-center gap-2.5">
+                                <div className="p-2 bg-blue-50 text-blue-700 rounded-lg">
+                                  <Plane className="h-4 w-4" />
+                                </div>
+                                <div>
+                                  <span className="font-bold text-slate-800">1. Travel Fare / Tickets</span>
+                                  <p className="text-[11px] text-slate-500">
+                                    Mode: {items?.travel?.mode || "Travel"}
+                                    {items?.travel?.booking_ref ? ` • Ref: ${items.travel.booking_ref}` : ""}
+                                  </p>
+                                </div>
                               </div>
-                              <div>
-                                <span className="font-bold text-slate-800">1. Travel Fare / Tickets</span>
-                                <p className="text-[11px] text-slate-500">
-                                  Mode: {items?.travel?.mode || "Travel"}
-                                  {items?.travel?.booking_ref ? ` • Ref: ${items.travel.booking_ref}` : ""}
-                                </p>
+                              <div className="flex items-center gap-2.5">
+                                <Badge className={travelRecs.length > 0 ? "bg-blue-100 text-blue-800 border-blue-200 text-[10px]" : "bg-slate-100 text-slate-500 border-slate-200 text-[10px]"}>
+                                  {travelRecs.length > 0 ? `${travelRecs.length} ${travelRecs.length === 1 ? "Bill Attached" : "Bills Attached"}` : "No Bill"}
+                                </Badge>
+                                <span className="font-bold text-slate-900 text-sm">
+                                  ₹{(items?.travel?.amount || 0).toLocaleString("en-IN")}
+                                </span>
                               </div>
                             </div>
-                            <div className="flex items-center gap-3">
-                              <span className="font-bold text-slate-900 text-sm">
-                                ₹{(items?.travel?.amount || 0).toLocaleString("en-IN")}
-                              </span>
-                              {items?.travel?.receipt_url && (
-                                <Button
-                                  size="sm"
-                                  variant="outline"
-                                  onClick={() => setReceiptModalUrl(items.travel.receipt_url)}
-                                  className="h-7 text-xs px-2 gap-1 text-blue-700 border-blue-200 hover:bg-blue-50"
-                                >
-                                  <Eye className="h-3 w-3" /> View Ticket
-                                </Button>
-                              )}
-                            </div>
+                            <InlineReceiptStrip
+                              receipts={travelRecs}
+                              onOpenReceipt={(item) => openClaimReceipts(selectedOutstationItem, item.url, item.fieldKey, item.tripIndex)}
+                            />
                           </div>
 
                           {/* 2. Hotel Lodging */}
-                          <div className="p-2.5 border rounded-xl bg-white flex items-center justify-between">
-                            <div className="flex items-center gap-2.5">
-                              <div className="p-2 bg-purple-50 text-purple-700 rounded-lg">
-                                <Hotel className="h-4 w-4" />
+                          <div className="p-3 border border-purple-200/80 rounded-xl bg-white space-y-2">
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                              <div className="flex items-center gap-2.5">
+                                <div className="p-2 bg-purple-50 text-purple-700 rounded-lg">
+                                  <Hotel className="h-4 w-4" />
+                                </div>
+                                <div>
+                                  <span className="font-bold text-slate-800">2. Hotel / Lodging</span>
+                                  <p className="text-[11px] text-slate-500">
+                                    {items?.hotel?.hotel_name || "Hotel Stay"}
+                                    {items?.hotel?.nights ? ` • ${items.hotel.nights} Nights` : ""}
+                                  </p>
+                                </div>
                               </div>
-                              <div>
-                                <span className="font-bold text-slate-800">2. Hotel / Lodging</span>
-                                <p className="text-[11px] text-slate-500">
-                                  {items?.hotel?.hotel_name || "Hotel Stay"}
-                                  {items?.hotel?.nights ? ` • ${items.hotel.nights} Nights` : ""}
-                                </p>
+                              <div className="flex items-center gap-2.5">
+                                <Badge className={hotelRecs.length > 0 ? "bg-purple-100 text-purple-800 border-purple-200 text-[10px]" : "bg-slate-100 text-slate-500 border-slate-200 text-[10px]"}>
+                                  {hotelRecs.length > 0 ? `${hotelRecs.length} ${hotelRecs.length === 1 ? "Bill Attached" : "Bills Attached"}` : "No Bill"}
+                                </Badge>
+                                <span className="font-bold text-slate-900 text-sm">
+                                  ₹{(items?.hotel?.amount || 0).toLocaleString("en-IN")}
+                                </span>
                               </div>
                             </div>
-                            <div className="flex items-center gap-3">
-                              <span className="font-bold text-slate-900 text-sm">
-                                ₹{(items?.hotel?.amount || 0).toLocaleString("en-IN")}
-                              </span>
-                              {items?.hotel?.receipt_url && (
-                                <Button
-                                  size="sm"
-                                  variant="outline"
-                                  onClick={() => setReceiptModalUrl(items.hotel.receipt_url)}
-                                  className="h-7 text-xs px-2 gap-1 text-purple-700 border-purple-200 hover:bg-purple-50"
-                                >
-                                  <Eye className="h-3 w-3" /> View Bill
-                                </Button>
-                              )}
-                            </div>
+                            <InlineReceiptStrip
+                              receipts={hotelRecs}
+                              onOpenReceipt={(item) => openClaimReceipts(selectedOutstationItem, item.url, item.fieldKey, item.tripIndex)}
+                            />
                           </div>
 
                           {/* 3. Food & Meals */}
-                          <div className="p-2.5 border rounded-xl bg-white flex items-center justify-between">
-                            <div className="flex items-center gap-2.5">
-                              <div className="p-2 bg-emerald-50 text-emerald-700 rounded-lg">
-                                <Utensils className="h-4 w-4" />
+                          <div className="p-3 border border-emerald-200/80 rounded-xl bg-white space-y-2">
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                              <div className="flex items-center gap-2.5">
+                                <div className="p-2 bg-emerald-50 text-emerald-700 rounded-lg">
+                                  <Utensils className="h-4 w-4" />
+                                </div>
+                                <div>
+                                  <span className="font-bold text-slate-800">3. Food / Meals</span>
+                                  <p className="text-[11px] text-slate-500">
+                                    {items?.food?.description || "Tour food & meals"}
+                                  </p>
+                                </div>
                               </div>
-                              <div>
-                                <span className="font-bold text-slate-800">3. Food / Meals</span>
-                                <p className="text-[11px] text-slate-500">
-                                  {items?.food?.description || "Tour food & meals"}
-                                </p>
+                              <div className="flex items-center gap-2.5">
+                                <Badge className={foodRecs.length > 0 ? "bg-emerald-100 text-emerald-800 border-emerald-200 text-[10px]" : "bg-slate-100 text-slate-500 border-slate-200 text-[10px]"}>
+                                  {foodRecs.length > 0 ? `${foodRecs.length} ${foodRecs.length === 1 ? "Bill Attached" : "Bills Attached"}` : "No Bill"}
+                                </Badge>
+                                <span className="font-bold text-slate-900 text-sm">
+                                  ₹{(items?.food?.amount || 0).toLocaleString("en-IN")}
+                                </span>
                               </div>
                             </div>
-                            <div className="flex items-center gap-3">
-                              <span className="font-bold text-slate-900 text-sm">
-                                ₹{(items?.food?.amount || 0).toLocaleString("en-IN")}
-                              </span>
-                              {items?.food?.receipt_url && (
-                                <Button
-                                  size="sm"
-                                  variant="outline"
-                                  onClick={() => setReceiptModalUrl(items.food.receipt_url)}
-                                  className="h-7 text-xs px-2 gap-1 text-emerald-700 border-emerald-200 hover:bg-emerald-50"
-                                >
-                                  <Eye className="h-3 w-3" /> View Bill
-                                </Button>
-                              )}
-                            </div>
+                            <InlineReceiptStrip
+                              receipts={foodRecs}
+                              onOpenReceipt={(item) => openClaimReceipts(selectedOutstationItem, item.url, item.fieldKey, item.tripIndex)}
+                            />
                           </div>
 
                           {/* 4. Other Expenses */}
-                          <div className="p-2.5 border rounded-xl bg-white flex items-center justify-between">
-                            <div className="flex items-center gap-2.5">
-                              <div className="p-2 bg-cyan-50 text-cyan-700 rounded-lg">
-                                <Shirt className="h-4 w-4" />
+                          <div className="p-3 border border-cyan-200/80 rounded-xl bg-white space-y-2">
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                              <div className="flex items-center gap-2.5">
+                                <div className="p-2 bg-cyan-50 text-cyan-700 rounded-lg">
+                                  <Shirt className="h-4 w-4" />
+                                </div>
+                                <div>
+                                  <span className="font-bold text-slate-800">4. Other (Laundry & Miscellaneous)</span>
+                                  <p className="text-[11px] text-slate-500">
+                                    {items?.other?.description || "Incidentals, laundry, transit"}
+                                  </p>
+                                </div>
                               </div>
-                              <div>
-                                <span className="font-bold text-slate-800">4. Other (Laundry & Miscellaneous)</span>
-                                <p className="text-[11px] text-slate-500">
-                                  {items?.other?.description || "Incidentals, laundry, transit"}
-                                </p>
+                              <div className="flex items-center gap-2.5">
+                                <Badge className={otherRecs.length > 0 ? "bg-cyan-100 text-cyan-800 border-cyan-200 text-[10px]" : "bg-slate-100 text-slate-500 border-slate-200 text-[10px]"}>
+                                  {otherRecs.length > 0 ? `${otherRecs.length} ${otherRecs.length === 1 ? "Bill Attached" : "Bills Attached"}` : "No Bill"}
+                                </Badge>
+                                <span className="font-bold text-slate-900 text-sm">
+                                  ₹{(items?.other?.amount || 0).toLocaleString("en-IN")}
+                                </span>
                               </div>
                             </div>
-                            <div className="flex items-center gap-3">
-                              <span className="font-bold text-slate-900 text-sm">
-                                ₹{(items?.other?.amount || 0).toLocaleString("en-IN")}
-                              </span>
-                              {items?.other?.receipt_url && (
-                                <Button
-                                  size="sm"
-                                  variant="outline"
-                                  onClick={() => setReceiptModalUrl(items.other.receipt_url)}
-                                  className="h-7 text-xs px-2 gap-1 text-cyan-700 border-cyan-200 hover:bg-cyan-50"
-                                >
-                                  <Eye className="h-3 w-3" /> View Bill
-                                </Button>
-                              )}
-                            </div>
+                            <InlineReceiptStrip
+                              receipts={otherRecs}
+                              onOpenReceipt={(item) => openClaimReceipts(selectedOutstationItem, item.url, item.fieldKey, item.tripIndex)}
+                            />
                           </div>
 
                           {/* Custom Created Expense Items */}
                           {Array.isArray(items?.custom_items) &&
-                            items.custom_items.map((cItem: any, idx: number) => (
-                              <div key={cItem.id || idx} className="p-2.5 border border-orange-200 rounded-xl bg-orange-50/40 flex items-center justify-between">
-                                <div className="flex items-center gap-2.5">
-                                  <div className="p-2 bg-orange-100 text-orange-700 rounded-lg">
-                                    <Tag className="h-4 w-4" />
+                            items.custom_items.map((cItem: any, idx: number) => {
+                              const cLabel = `Custom: ${(cItem.name || `Custom Option #${idx + 1}`).trim()}`;
+                              const cRecs = byField("custom", cLabel);
+                              return (
+                                <div key={cItem.id || idx} className="p-3 border border-orange-200 rounded-xl bg-orange-50/40 space-y-2">
+                                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                                    <div className="flex items-center gap-2.5">
+                                      <div className="p-2 bg-orange-100 text-orange-700 rounded-lg">
+                                        <Tag className="h-4 w-4" />
+                                      </div>
+                                      <div>
+                                        <span className="font-bold text-slate-800">{cItem.name}</span>
+                                        {cItem.description && (
+                                          <p className="text-[11px] text-slate-500">{cItem.description}</p>
+                                        )}
+                                      </div>
+                                    </div>
+                                    <div className="flex items-center gap-2.5">
+                                      <Badge className={cRecs.length > 0 ? "bg-orange-100 text-orange-800 border-orange-200 text-[10px]" : "bg-slate-100 text-slate-500 border-slate-200 text-[10px]"}>
+                                        {cRecs.length > 0 ? `${cRecs.length} ${cRecs.length === 1 ? "Bill Attached" : "Bills Attached"}` : "No Bill"}
+                                      </Badge>
+                                      <span className="font-bold text-slate-900 text-sm">
+                                        ₹{Number(cItem.amount || 0).toLocaleString("en-IN")}
+                                      </span>
+                                    </div>
                                   </div>
-                                  <div>
-                                    <span className="font-bold text-slate-800">{cItem.name}</span>
-                                    {cItem.description && (
-                                      <p className="text-[11px] text-slate-500">{cItem.description}</p>
-                                    )}
-                                  </div>
+                                  <InlineReceiptStrip
+                                    receipts={cRecs}
+                                    onOpenReceipt={(item) => openClaimReceipts(selectedOutstationItem, item.url, item.fieldKey, item.tripIndex)}
+                                  />
                                 </div>
-                                <div className="flex items-center gap-3">
-                                  <span className="font-bold text-slate-900 text-sm">
-                                    ₹{Number(cItem.amount || 0).toLocaleString("en-IN")}
-                                  </span>
-                                  {cItem.receipt_url && (
-                                    <Button
-                                      size="sm"
-                                      variant="outline"
-                                      onClick={() => setReceiptModalUrl(cItem.receipt_url)}
-                                      className="h-7 text-xs px-2 gap-1 text-orange-700 border-orange-200 hover:bg-orange-50"
-                                    >
-                                      <Eye className="h-3 w-3" /> View Bill
-                                    </Button>
-                                  )}
-                                </div>
-                              </div>
-                            ))}
+                              );
+                            })}
+
+                          {extraLegacyRecs.length > 0 && (
+                            <div className="p-3 border border-slate-200 rounded-xl bg-slate-50 space-y-2">
+                              <span className="font-bold text-slate-800 text-xs">Additional Attached Bills</span>
+                              <InlineReceiptStrip
+                                receipts={extraLegacyRecs}
+                                onOpenReceipt={(item) => openClaimReceipts(selectedOutstationItem, item.url, item.fieldKey, item.tripIndex)}
+                              />
+                            </div>
+                          )}
 
                           {/* 5. Daily Allowance (DA) */}
                           <div className="p-2.5 border rounded-xl bg-white flex items-center justify-between">
@@ -3164,9 +3254,51 @@ export default function HRExpensesPage() {
                             </span>
                           </div>
                         </div>
+                          );
+                        })()}
                       </div>
                     );
                   })}
+                </div>
+              )}
+
+              {/* Quick All-Bills Summary Index (shows exact Trip + Field for every uploaded file) */}
+              {allClaimReceipts.length > 0 && (
+                <div className="p-3.5 rounded-xl border border-indigo-200/80 bg-slate-50/70 space-y-2">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                      All Uploaded Bills Summary ({allClaimReceipts.length})
+                    </span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => openClaimReceipts(selectedOutstationItem)}
+                      className="h-7 text-[11px] px-2.5 gap-1 border-indigo-200 text-indigo-700 bg-white"
+                    >
+                      <Eye className="h-3 w-3" /> Open Full-Screen Gallery
+                    </Button>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {allClaimReceipts.map((r, idx) => {
+                      const t = getReceiptFieldTheme(r.fieldKey);
+                      return (
+                        <button
+                          key={r.id || idx}
+                          type="button"
+                          onClick={() => openClaimReceipts(selectedOutstationItem, r.url, r.fieldKey, r.tripIndex)}
+                          className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-md border text-[11px] font-semibold hover:opacity-90 ${t.badge}`}
+                        >
+                          <Eye className="h-3 w-3 shrink-0" />
+                          <span>
+                            {selectedOutstationItem.expense_type === "outstation" ? `Trip #${r.tripIndex + 1} • ` : ""}
+                            {r.shortLabel}
+                            {r.totalInField > 1 ? ` (${r.fileIndex}/${r.totalInField})` : ""}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
 

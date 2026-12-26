@@ -182,15 +182,15 @@ export function InvoiceTotalsTable({
         </div>
 
         {/* Amount Paid & Balance Due */}
-        {type === "invoice" && Number(invoice?.amount_paid) > 0 && (
+        {type === "invoice" && (Number(invoice?.amount_paid) > 0 || Number(invoice?.balance_due ?? grandTotal) > 0 || invoice?.status !== "paid") && (
           <div style={{ borderTop: "1px dashed #cbd5e1", marginTop: 8, paddingTop: 6 }}>
             <div style={{ display: "flex", justifyContent: "space-between", padding: "2px 0" }}>
               <span style={{ color: "#475569" }}>Amount Paid</span>
-              <span style={{ fontWeight: 600 }}>{fmt(Number(invoice.amount_paid))}</span>
+              <span style={{ fontWeight: 600 }}>{fmt(Number(invoice?.amount_paid || 0))}</span>
             </div>
             <div style={{ display: "flex", justifyContent: "space-between", padding: "2px 0", fontWeight: 700, color: "#dc2626" }}>
               <span>Balance Due</span>
-              <span>{fmt(Math.max(0, grandTotal - Number(invoice.amount_paid)))}</span>
+              <span>{fmt(Math.max(0, grandTotal - Number(invoice?.amount_paid || 0)))}</span>
             </div>
           </div>
         )}
@@ -320,16 +320,16 @@ export function InvoiceTotalsTable({
             </tr>
 
             {/* Amount Paid & Balance Due */}
-            {type === "invoice" && Number(invoice?.amount_paid) > 0 && (
+            {type === "invoice" && (Number(invoice?.amount_paid) > 0 || Number(invoice?.balance_due ?? grandTotal) > 0 || invoice?.status !== "paid") && (
               <>
                 <tr className="border-b border-gray-200">
                   <td className="py-1.5 px-2.5 font-bold w-1/2 text-gray-700">Amount Paid</td>
-                  <td className="py-1.5 px-2.5 text-right border-l border-gray-200 font-semibold">{fmt(Number(invoice.amount_paid))}</td>
+                  <td className="py-1.5 px-2.5 text-right border-l border-gray-200 font-semibold">{fmt(Number(invoice?.amount_paid || 0))}</td>
                 </tr>
                 <tr className="border-b border-gray-200 bg-red-50/50">
                   <td className="py-1.5 px-2.5 font-bold w-1/2 text-red-700">Balance Due</td>
                   <td className="py-1.5 px-2.5 text-right border-l border-gray-200 font-bold text-red-700">
-                    {fmt(Math.max(0, grandTotal - Number(invoice.amount_paid)))}
+                    {fmt(Math.max(0, grandTotal - Number(invoice?.amount_paid || 0)))}
                   </td>
                 </tr>
               </>

@@ -1,5 +1,5 @@
 import React from "react";
-import { OrgSignatureVisual, resolveOrgLogoUrl } from "./OrgBrandingHelpers";
+import { OrgSignatureVisual, resolveOrgLogoUrl, resolvePartyGst, PoweredByAassay } from "./OrgBrandingHelpers";
 import { numberToWords } from "@/lib/number-to-words";
 
 interface RetailClassicInvoiceTemplateProps {
@@ -56,6 +56,7 @@ export function RetailClassicInvoiceTemplate({
     (invoice?.vendors as any)?.phone ||
     invoice?.client_phone ||
     "";
+  const clientGst = resolvePartyGst(invoice, parsedBillTo);
 
   const clientAddressParts: string[] = [];
   if (parsedBillTo && typeof parsedBillTo === "object") {
@@ -169,9 +170,10 @@ export function RetailClassicInvoiceTemplate({
 
   return (
     <div
-      className="invoice-printable bg-white text-slate-900 font-sans"
+      className="invoice-printable bg-white text-slate-900 font-sans flex flex-col"
       style={{
         maxWidth: "148mm",
+        minHeight: "210mm",
         margin: "0 auto",
         padding: "14px 18px 16px 18px",
         boxSizing: "border-box",
@@ -208,8 +210,8 @@ export function RetailClassicInvoiceTemplate({
 
       {/* ── COMPANY NAME & ADDRESS ── */}
       <div className="text-center mb-2.5">
-        {resolveOrgLogoUrl(org) && (
-          <img src={resolveOrgLogoUrl(org)!} alt={org?.name || "Logo"} className="h-10 max-w-[120px] object-contain mx-auto mb-1" />
+        {resolveOrgLogoUrl(org, invoice) && (
+          <img src={resolveOrgLogoUrl(org, invoice)!} alt={org?.name || "Logo"} className="h-10 max-w-[120px] object-contain mx-auto mb-1" />
         )}
         <h1
           className="text-xl font-extrabold uppercase tracking-wide"
@@ -236,6 +238,14 @@ export function RetailClassicInvoiceTemplate({
               {clientAddress}
             </span>
           </div>
+          {clientGst && (
+            <div className="flex items-baseline gap-1.5">
+              <span className="font-bold shrink-0">GSTIN:</span>
+              <span className="border-b border-slate-400 flex-1 min-h-[14px] font-semibold text-slate-900 truncate">
+                {clientGst}
+              </span>
+            </div>
+          )}
         </div>
 
         {/* Right: Bill No, Date, Doctor / Custom Fields, Phone */}
@@ -412,9 +422,12 @@ export function RetailClassicInvoiceTemplate({
         </div>
       </div>
 
-      {/* ── FOOTER TAGLINE ── */}
-      <div className="text-center text-[9px] text-slate-500 mt-4 pt-1">
-        {(org?.invoice_preferences as any)?.footer_tagline || "Thank you for your business!"}
+      {/* ── PINNED FOOTER TAGLINE ── */}
+      <div className="mt-auto pt-4">
+        <div className="text-center text-[9px] text-slate-600 font-semibold mb-1">
+          {(org?.invoice_preferences as any)?.footer_tagline || "Thank you for your business!"}
+        </div>
+        <PoweredByAassay compact />
       </div>
     </div>
   );

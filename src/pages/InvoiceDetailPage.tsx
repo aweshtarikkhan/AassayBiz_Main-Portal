@@ -35,7 +35,7 @@ import {
 import { getDocumentPreviewClass, getPaperSizeLabel, getPrintPageCSS } from "@/lib/document-templates";
 import { QRCodeSVG } from "qrcode.react";
 import { recordPaymentBankingTransaction, getOrCreateCashAccount } from "@/lib/banking-sync";
-import html2canvas from "html2canvas";
+import { captureElementToCanvas, applyPaperDimensionsToClone } from "@/lib/pdfUtils";
 import { jsPDF } from "jspdf";
 import { StyledInvoiceTemplate } from "@/components/invoice/StyledInvoiceTemplate";
 import { dispatchEmail } from "@/lib/dispatch-email";
@@ -517,11 +517,14 @@ export default function InvoiceDetailPage() {
       if (!res.success) {
         toast({ title: "Error", description: res.error || "Failed to void invoice", variant: "destructive" });
       } else {
+        const advPart = res.restoredAdvanceAmount && res.restoredAdvanceAmount > 0
+          ? ` ${fmt(res.restoredAdvanceAmount)} advance credit restored.`
+          : "";
         toast({
           title: "Invoice Cancelled / Voided",
-          description: res.restoredCount > 0
+          description: (res.restoredCount > 0
             ? `${res.restoredCount} item(s) restored to inventory.`
-            : "Invoice has been marked as void.",
+            : "Invoice has been marked as void.") + advPart,
         });
         setVoidInvoiceDialogOpen(false);
         await fetchInvoice();
@@ -564,34 +567,26 @@ export default function InvoiceDetailPage() {
     const targetPxWidth = Math.round(pW * 3.779528);
 
     const target = (invoiceRef.current.querySelector(".invoice-printable") as HTMLElement) || invoiceRef.current;
-    const canvas = await html2canvas(target, {
-      scale: 1.5,
+    const canvas = await captureElementToCanvas(target, {
+      scale: 2.5,
       useCORS: true,
       logging: false,
       backgroundColor: "#ffffff",
       windowWidth: targetPxWidth,
       onclone: (clonedDoc) => {
         const el = (clonedDoc.querySelector(".invoice-printable") as HTMLElement) || (clonedDoc.body.firstElementChild as HTMLElement);
-        if (el) {
-          el.style.width = `${targetPxWidth}px`;
-          el.style.maxWidth = `${targetPxWidth}px`;
-          el.style.minWidth = `${targetPxWidth}px`;
-          el.style.boxShadow = "none";
-          el.style.border = "none";
-          el.style.borderRadius = "0";
-          el.style.margin = "0";
-        }
+        applyPaperDimensionsToClone(el, pW, pH, paperKey);
       },
     });
 
-    const imgData = canvas.toDataURL("image/jpeg", 0.7);
+    const imgData = canvas.toDataURL("image/png");
     const imgWmm = pW;
     const imgHmm = (canvas.height * imgWmm) / canvas.width;
 
     if (paperKey === "pos80") {
       const pageH = imgHmm + 4;
       const pdf = new jsPDF("p", "mm", [pW, pageH]);
-      pdf.addImage(imgData, "JPEG", 0, 2, pW, imgHmm);
+      pdf.addImage(imgData, "PNG", 0, 2, pW, imgHmm, undefined, "FAST");
       pdf.save(`${invoice?.invoice_number || "invoice"}.pdf`);
       return;
     }
@@ -600,18 +595,18 @@ export default function InvoiceDetailPage() {
 
     // If total invoice content fits on one page (with 3mm tolerance):
     if (imgHmm <= pH + 3) {
-      pdf.addImage(imgData, "JPEG", 0, 0, pW, Math.min(imgHmm, pH));
+      pdf.addImage(imgData, "PNG", 0, 0, pW, Math.min(imgHmm, pH), undefined, "FAST");
     } else {
       // Clean multi-page handling
       let heightLeft = imgHmm;
       let position = 0;
-      pdf.addImage(imgData, "JPEG", 0, position, pW, imgHmm);
+      pdf.addImage(imgData, "PNG", 0, position, pW, imgHmm, undefined, "FAST");
       heightLeft -= pH;
 
       while (heightLeft > 0) {
         position -= pH;
         pdf.addPage([pW, pH]);
-        pdf.addImage(imgData, "JPEG", 0, position, pW, imgHmm);
+        pdf.addImage(imgData, "PNG", 0, position, pW, imgHmm, undefined, "FAST");
         heightLeft -= pH;
       }
     }
@@ -639,27 +634,19 @@ export default function InvoiceDetailPage() {
 
     const target = (invoiceRef.current.querySelector(".invoice-printable") as HTMLElement) || invoiceRef.current;
     
-    const canvas = await html2canvas(target, {
-      scale: 1,
+    const canvas = await captureElementToCanvas(target, {
+      scale: 2,
       useCORS: true,
       logging: false,
       backgroundColor: "#ffffff",
       windowWidth: targetPxWidth,
       onclone: (clonedDoc) => {
         const el = (clonedDoc.querySelector(".invoice-printable") as HTMLElement) || (clonedDoc.body.firstElementChild as HTMLElement);
-        if (el) {
-          el.style.width = `${targetPxWidth}px`;
-          el.style.maxWidth = `${targetPxWidth}px`;
-          el.style.minWidth = `${targetPxWidth}px`;
-          el.style.boxShadow = "none";
-          el.style.border = "none";
-          el.style.borderRadius = "0";
-          el.style.margin = "0";
-        }
+        applyPaperDimensionsToClone(el, pW, pH, paperKey);
       },
     });
 
-    const imgData = canvas.toDataURL("image/jpeg", 0.7);
+    const imgData = canvas.toDataURL("image/jpeg", 0.92);
     const imgWmm = pW;
     const imgHmm = (canvas.height * imgWmm) / canvas.width;
 

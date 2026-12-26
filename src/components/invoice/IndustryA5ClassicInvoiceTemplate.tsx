@@ -1,5 +1,5 @@
 import React from "react";
-import { OrgSignatureVisual } from "./OrgBrandingHelpers";
+import { OrgSignatureVisual, resolveOrgLogoUrl, resolveDocumentMeta, resolvePartyGst, resolveInvoiceBankDetails, PoweredByAassay } from "./OrgBrandingHelpers";
 import { Phone, MapPin, Globe } from "lucide-react";
 import { computeDocumentTotals } from "@/lib/invoiceCalculations";
 
@@ -40,23 +40,31 @@ export function IndustryA5ClassicInvoiceTemplate({
   const referredBy = (invoice?.metadata as any)?.referred_by;
   const referredByLabel = (invoice?.metadata as any)?.referred_by_label || "Referred By";
   const clientPhone = (invoice?.metadata as any)?.client_mobile || (parsedBillTo && typeof parsedBillTo === "object" ? parsedBillTo.phone : null) || (invoice.clients as any)?.phone || (invoice.vendors as any)?.phone || invoice.client_phone || "";
+  const clientGst = resolvePartyGst(invoice, parsedBillTo);
+  const isShipSameAsBill = Boolean(snapshot.shipping_same_as_billing || org?.shipping_same_as_billing);
   const showNotes = (invoice?.metadata as any)?.show_notes !== false;
   const notesText = (invoice.notes || (invoice?.metadata as any)?.notes || "")?.trim();
   const ewayBillNo = (invoice as any)?.eway_bill_no || (invoice?.metadata as any)?.eway_bill_no;
   const ewayVehicleNo = (invoice as any)?.eway_vehicle_no || (invoice?.metadata as any)?.eway_vehicle_no;
   const ewayTransportMode = (invoice as any)?.eway_transport_mode || (invoice?.metadata as any)?.eway_transport_mode;
   const ewayDistance = (invoice as any)?.eway_distance_km || (invoice?.metadata as any)?.eway_distance_km;
-  const number = type === "estimate" ? invoice.estimate_number : (type === "po" ? invoice.po_number : (type === "bill" ? invoice.bill_number : invoice.invoice_number));
+  const { number, formattedDate, formattedDueDate, hideDueDate } = resolveDocumentMeta(invoice, type);
+  const logoUrl = resolveOrgLogoUrl(org, invoice);
 
   const formatAddressObj = (obj: any) => {
-    if (!obj || typeof obj !== "object") return { street: "", cityLine: "" };
+    if (!obj) return { street: "", cityLine: "" };
+    if (typeof obj === "string") return { street: obj, cityLine: "" };
+    if (typeof obj !== "object") return { street: "", cityLine: "" };
     const street = obj.street || obj.address || "";
     const cityParts = [obj.city, obj.state, obj.zip || obj.postal_code || obj.pincode].filter(Boolean);
     return { street, cityLine: cityParts.join(", ") };
   };
 
   const billAddress = formatAddressObj(parsedBillTo);
-  const shipAddress = formatAddressObj(parsedShipTo);
+  const shipAddress = isShipSameAsBill ? billAddress : formatAddressObj(parsedShipTo);
+  const shipToGst = isShipSameAsBill
+    ? clientGst
+    : (parsedShipTo && typeof parsedShipTo === "object" ? String(parsedShipTo.gstin || parsedShipTo.tax_number || parsedShipTo.gst_number || "") : "");
 
   const addressLines: string[] = [];
   if (org?.address) {
@@ -110,29 +118,22 @@ export function IndustryA5ClassicInvoiceTemplate({
 
   const titleText = type === "estimate" ? "QUOTATION" : type === "po" ? "PURCHASE ORDER" : type === "bill" ? "PURCHASE INVOICE" : (hasGst ? "TAX INVOICE" : "INVOICE");
 
-  const formatDate = (d: any) => {
-    if (!d) return "-";
-    const dt = new Date(d);
-    return isNaN(dt.getTime()) ? String(d) : dt.toLocaleDateString("en-IN", { day: "2-digit", month: "2-digit", year: "numeric" });
-  };
-
-  // Bank details resolution
-  const invBank = invoice?.bank_details ? (typeof invoice.bank_details === "string" ? (() => { try { return JSON.parse(invoice.bank_details); } catch { return null; } })() : invoice.bank_details) : null;
-  const orgBank = org?.bank_details ? (typeof org.bank_details === "string" ? (() => { try { return JSON.parse(org.bank_details); } catch { return null; } })() : org.bank_details) : null;
-
-  const bankName = invBank?.bank_name || orgBank?.bank_name || org?.bank_name || org?.template_bank_name || "";
-  const bankAccName = invBank?.bank_account_name || invBank?.account_name || invBank?.account_holder_name || orgBank?.bank_account_name || orgBank?.account_name || org?.bank_account_name || org?.name || "";
-  const bankAccNum = invBank?.bank_account_number || invBank?.account_number || invBank?.account_no || orgBank?.bank_account_number || orgBank?.account_no || orgBank?.acc_no || org?.bank_account_number || org?.bank_account_no || org?.bank_acc_number || org?.template_bank_account_no || "";
-  const bankIfsc = invBank?.bank_ifsc || invBank?.ifsc || orgBank?.bank_ifsc || orgBank?.ifsc || org?.bank_ifsc || org?.template_bank_ifsc || "";
+  // Bank details resolution (single source of truth)
+  const resolvedBank = resolveInvoiceBankDetails(org, invoice);
+  const bankName = resolvedBank.bankName;
+  const bankAccName = resolvedBank.bankAccountName;
+  const bankAccNum = resolvedBank.bankAccountNumber;
+  const bankIfsc = resolvedBank.bankIfsc;
+  const showBankSection = type !== "po" && resolvedBank.showBank && Boolean(bankName || bankAccNum || bankIfsc);
 
   return (
     <div
-      className="invoice-printable relative bg-white text-slate-900 font-sans shadow-sm overflow-hidden"
+      className="invoice-printable relative bg-white text-slate-900 font-sans shadow-sm flex flex-col"
       style={{
         maxWidth: "148mm",
         minHeight: "210mm",
         margin: "0 auto",
-        padding: "18px 20px 22px 20px",
+        padding: "16px 20px 14px 20px",
         boxSizing: "border-box",
         fontSize: "10px",
         lineHeight: 1.35,
@@ -141,38 +142,46 @@ export function IndustryA5ClassicInvoiceTemplate({
       {/* ── HEADER ── */}
       <div className="flex items-start justify-between gap-4 pb-3">
         {/* Company Logo & Brand */}
-        <div className="flex items-center gap-2.5 max-w-[60%]">
-          {org?.logo_url ? (
-            <img src={org.logo_url} alt="Logo" className="h-10 w-auto max-w-[90px] object-contain" />
+        <div className="flex items-center gap-2.5 max-w-[58%]">
+          {logoUrl ? (
+            <img src={logoUrl} alt="Logo" style={{ maxHeight: 40, maxWidth: 96, width: "auto", height: "auto", objectFit: "contain", flexShrink: 0, display: "block" }} />
           ) : (
-            <div className="w-9 h-9 bg-black rounded flex items-center justify-center font-black text-white text-base shrink-0">
-              {(org?.name || "C")[0]}
-            </div>
+            org?.template_show_logo !== false && (
+              <div className="w-9 h-9 bg-black rounded flex items-center justify-center font-black text-white text-base shrink-0">
+                {(org?.name || "C")[0]}
+              </div>
+            )
           )}
           <div>
             <div className="font-black text-base tracking-tight text-black uppercase leading-tight">
               {org?.name || "COMPANY NAME"}
             </div>
-            <div className="text-[8.5px] font-semibold text-slate-500 uppercase tracking-wider">
-              {org?.tagline || org?.industry_category || "COMPANY TAGLINE HERE"}
-            </div>
+            {org?.tagline && (
+              <div className="text-[8.5px] font-semibold text-slate-500 uppercase tracking-wider">
+                {org.tagline}
+              </div>
+            )}
           </div>
         </div>
 
-        {/* Invoice Title & Dates */}
+        {/* Invoice Title, Invoice No & Dates */}
         <div className="text-right">
-          <div className="text-2xl font-black tracking-tight text-black uppercase">
+          <div className="text-2xl font-black tracking-tight text-black uppercase leading-none">
             {titleText}
           </div>
-          <div className="mt-1 space-y-0.5 text-[9.5px]">
+          <div className="mt-1.5 space-y-0.5 text-[9.5px]">
+            <div className="flex justify-end gap-1.5 font-medium">
+              <span className="text-slate-500">{type === "estimate" ? "QUOTATION NO:" : type === "po" ? "PO NO:" : type === "bill" ? "BILL NO:" : "INVOICE NO:"}</span>
+              <span className="font-bold font-mono text-black">{number || "INV-0001"}</span>
+            </div>
             <div className="flex justify-end gap-1.5 font-medium">
               <span className="text-slate-500">DATE:</span>
-              <span className="font-bold text-black">{formatDate(invoice.issue_date || new Date())}</span>
+              <span className="font-bold text-black">{formattedDate || "-"}</span>
             </div>
-            {invoice.due_date && (
+            {!hideDueDate && formattedDueDate && (
               <div className="flex justify-end gap-1.5 font-medium">
-                <span className="text-slate-500">DUE DATE:</span>
-                <span className="font-bold text-black">{formatDate(invoice.due_date)}</span>
+                <span className="text-slate-500">{type === "estimate" ? "VALID TILL:" : type === "po" ? "DELIVERY DATE:" : "DUE DATE:"}</span>
+                <span className="font-bold text-black">{formattedDueDate}</span>
               </div>
             )}
           </div>
@@ -180,7 +189,7 @@ export function IndustryA5ClassicInvoiceTemplate({
       </div>
 
       {/* ── INVOICE TO / SHIP TO PANEL ── */}
-      <div className="mt-1 bg-slate-50 border border-slate-200/80 rounded p-2.5 grid grid-cols-2 gap-4">
+      <div className="mt-1 mb-3 bg-slate-50 border border-slate-200/80 rounded p-2.5 grid grid-cols-2 gap-4">
         {/* Left: INVOICE TO */}
         <div className="pr-2 border-r border-slate-200 space-y-0.5 text-[9.5px]">
           <div className="font-black text-[10px] text-black uppercase tracking-wider mb-1">
@@ -190,14 +199,19 @@ export function IndustryA5ClassicInvoiceTemplate({
             {clientName || "Walk-in Customer"}
           </div>
           {billAddress.street && (
-            <div className="text-slate-600">{billAddress.street}</div>
+            <div className="text-slate-600 break-words">{billAddress.street}</div>
           )}
           {billAddress.cityLine && (
-            <div className="text-slate-600">{billAddress.cityLine}</div>
+            <div className="text-slate-600 break-words">{billAddress.cityLine}</div>
           )}
           {clientPhone && (
             <div className="text-slate-600 pt-0.5">
               <span className="font-medium text-slate-500">Phone:</span> {clientPhone}
+            </div>
+          )}
+          {clientGst && (
+            <div className="text-slate-700 font-semibold pt-0.5">
+              <span className="text-slate-500 font-normal">GSTIN:</span> {clientGst}
             </div>
           )}
           {placeOfSupply && (
@@ -221,18 +235,23 @@ export function IndustryA5ClassicInvoiceTemplate({
             {clientName || "Shipping Destination"}
           </div>
           {shipAddress.street ? (
-            <div className="text-slate-600">{shipAddress.street}</div>
+            <div className="text-slate-600 break-words">{shipAddress.street}</div>
           ) : billAddress.street ? (
-            <div className="text-slate-600">{billAddress.street}</div>
+            <div className="text-slate-600 break-words">{billAddress.street}</div>
           ) : null}
           {shipAddress.cityLine ? (
-            <div className="text-slate-600">{shipAddress.cityLine}</div>
+            <div className="text-slate-600 break-words">{shipAddress.cityLine}</div>
           ) : billAddress.cityLine ? (
-            <div className="text-slate-600">{billAddress.cityLine}</div>
+            <div className="text-slate-600 break-words">{billAddress.cityLine}</div>
           ) : null}
           {clientPhone && (
             <div className="text-slate-600 pt-0.5">
               <span className="font-medium text-slate-500">Phone:</span> {clientPhone}
+            </div>
+          )}
+          {shipToGst && (
+            <div className="text-slate-700 font-semibold pt-0.5">
+              <span className="text-slate-500 font-normal">GSTIN:</span> {shipToGst}
             </div>
           )}
           {placeOfSupply && (
@@ -243,18 +262,8 @@ export function IndustryA5ClassicInvoiceTemplate({
         </div>
       </div>
 
-      {/* ── SUB-BAR: DATE & INVOICE NO ── */}
-      <div className="flex items-center justify-between text-[10px] font-bold py-1.5 px-0.5 uppercase tracking-wide">
-        <div>
-          <span className="text-slate-500">DATE:</span> {formatDate(invoice.issue_date || new Date())}
-        </div>
-        <div>
-          <span className="text-slate-500">INVOICE NO:</span> <span className="font-mono">{number || "INV-0001"}</span>
-        </div>
-      </div>
-
       {/* ── TABLE ── */}
-      <div className="mt-0.5">
+      <div className="mt-1">
         <table className="w-full border-collapse">
           <thead>
             <tr className="bg-slate-100 border-y border-slate-300">
@@ -283,15 +292,15 @@ export function IndustryA5ClassicInvoiceTemplate({
 
               return (
                 <tr key={l.id || idx} className="hover:bg-slate-50/50">
-                  <td className="py-1.5 px-2 text-slate-600 font-mono text-[9.5px] font-medium align-top">
+                  <td className="py-1.5 px-2 text-slate-600 font-mono text-[9.5px] font-medium align-middle">
                     {idx + 1}.
                   </td>
-                  <td className="py-1.5 px-2 text-slate-900 align-top">
+                  <td className="py-1.5 px-2 text-slate-900 align-middle">
                     <div className="font-semibold text-black leading-tight">
                       {l.name || l.description || "Item description here"}
                     </div>
                     {l.description && l.description !== l.name && (
-                      <div className="text-[9px] text-slate-500 leading-snug mt-0.5 line-clamp-2">
+                      <div className="text-[9px] text-slate-500 leading-snug mt-0.5 break-words">
                         {l.description}
                       </div>
                     )}
@@ -301,13 +310,13 @@ export function IndustryA5ClassicInvoiceTemplate({
                       </span>
                     )}
                   </td>
-                  <td className="py-1.5 px-2 text-right font-mono font-medium text-slate-800 align-top">
+                  <td className="py-1.5 px-2 text-right font-mono font-medium text-slate-800 align-middle">
                     {fmt(rate)}
                   </td>
-                  <td className="py-1.5 px-2 text-center text-slate-800 font-medium align-top">
+                  <td className="py-1.5 px-2 text-center text-slate-800 font-medium align-middle">
                     {qty} {l.unit ? <span className="text-[8.5px] uppercase text-slate-500">{l.unit}</span> : ""}
                   </td>
-                  <td className="py-1.5 px-2.5 text-right font-mono font-bold text-black align-top">
+                  <td className="py-1.5 px-2.5 text-right font-mono font-bold text-black align-middle">
                     {fmt(lineTotal)}
                   </td>
                 </tr>
@@ -319,20 +328,20 @@ export function IndustryA5ClassicInvoiceTemplate({
 
       {/* ── TOTAL DUE & FINANCIAL SUMMARY ── */}
       <div className="mt-3 pt-2.5 border-t-2 border-black grid grid-cols-2 gap-4 items-center">
-        {/* Left: Total Due Card with Hatched Background */}
+        {/* Left: Total Due Card */}
         <div className="pr-2">
           <div className="font-black text-[11px] text-black uppercase tracking-wider mb-1">
             TOTAL DUE
           </div>
           <div
-            className="border border-slate-300 p-2 rounded text-center relative overflow-hidden"
+            className="border border-slate-300 p-2 rounded text-center bg-slate-50"
             style={{
               backgroundImage: "repeating-linear-gradient(45deg, #f8f9fa, #f8f9fa 6px, #e9ecef 6px, #e9ecef 12px)",
             }}
           >
-            <div className="font-black text-xl font-mono text-black tracking-tight">
+            <span className="inline-block font-black text-xl font-mono text-black tracking-tight bg-white/80 px-2 py-0.5 rounded">
               {fmt(grandTotal)}
-            </div>
+            </span>
           </div>
         </div>
 
@@ -398,32 +407,34 @@ export function IndustryA5ClassicInvoiceTemplate({
       {showNotes && notesText && (
         <div className="mt-3 p-2.5 bg-slate-50 border border-slate-300 rounded text-[8.5px] text-slate-800">
           <span className="font-bold text-black uppercase tracking-wide block mb-0.5">Notes:</span>
-          <div className="whitespace-pre-wrap leading-tight">{notesText}</div>
+          <div className="whitespace-pre-wrap break-words leading-tight">{notesText}</div>
         </div>
       )}
 
       {/* ── BOTTOM 3-COLUMN SECTION ── */}
-      <div className="mt-4 pt-3 border-t border-slate-300 grid grid-cols-3 gap-3 text-[9px]">
+      <div className={`mt-4 pt-3 border-t border-slate-300 grid ${showBankSection ? "grid-cols-3" : "grid-cols-2"} gap-3 text-[9px]`}>
         {/* Column 1: Payment Info */}
-        <div className="pr-1.5 border-r border-slate-200">
-          <div className="font-black text-[9.5px] text-black uppercase tracking-wider mb-1">
-            Payment Info:
+        {showBankSection && (
+          <div className="pr-1.5 border-r border-slate-200 space-y-0.5">
+            <div className="font-black text-[9.5px] text-black uppercase tracking-wider mb-1">
+              Payment Info:
+            </div>
+            <div className="space-y-0.5 text-slate-600 break-words">
+              {bankName && <div><span className="font-medium text-slate-500">Account:</span> {bankName}</div>}
+              {bankAccName && <div><span className="font-medium text-slate-500">A/C Name:</span> {bankAccName}</div>}
+              {bankAccNum && <div><span className="font-medium text-slate-500">Bank Details:</span> {bankAccNum}</div>}
+              {bankIfsc && <div><span className="font-medium text-slate-500">IFSC:</span> {bankIfsc}</div>}
+            </div>
           </div>
-          <div className="space-y-0.5 text-slate-600">
-            <div className="truncate"><span className="font-medium text-slate-500">Account:</span> {bankName || org?.name || "Company Account"}</div>
-            <div className="truncate"><span className="font-medium text-slate-500">A/C Name:</span> {bankAccName || "Primary Account"}</div>
-            <div className="truncate"><span className="font-medium text-slate-500">Bank Details:</span> {bankAccNum || "—"}</div>
-            {bankIfsc && <div className="truncate"><span className="font-medium text-slate-500">IFSC:</span> {bankIfsc}</div>}
-          </div>
-        </div>
+        )}
 
         {/* Column 2: Terms & Condition */}
         <div className="px-1.5 border-r border-slate-200">
           <div className="font-black text-[9.5px] text-black uppercase tracking-wider mb-1">
             Terms & Condition
           </div>
-          <div className="text-slate-600 leading-snug line-clamp-4">
-            {invoice.terms || "Standard business terms apply. Goods once delivered are subject to verification within 7 business days."}
+          <div className="text-slate-600 leading-snug whitespace-pre-wrap break-words">
+            {invoice.terms || invoice.terms_conditions || "Standard business terms apply. Goods once delivered are subject to verification within 7 business days."}
           </div>
         </div>
 
@@ -432,35 +443,39 @@ export function IndustryA5ClassicInvoiceTemplate({
           <div className="font-black text-[9.5px] text-black uppercase tracking-wider">
             ACCOUNT MANAGER
           </div>
-          {showSignature && (
-            <div className="my-1">
-              <div className="min-h-[30px] flex items-end justify-center mb-0.5">
-                <OrgSignatureVisual org={org} showSignature={showSignature} maxHeight={32} fontSize={20} />
-              </div>
-              <div className="w-28 mx-auto border-t border-black pt-0.5 text-[8.5px] font-bold uppercase text-black">
-                Authorised Signatory
-              </div>
+          <div className="my-1 mt-auto">
+            <div className="min-h-[30px] flex items-end justify-center mb-0.5">
+              <OrgSignatureVisual org={org} showSignature={showSignature} maxHeight={32} fontSize={20} />
             </div>
-          )}
+            <div className="w-28 mx-auto border-t border-black pt-0.5 text-[8.5px] font-bold uppercase text-black">
+              Authorised Signatory
+            </div>
+          </div>
         </div>
       </div>
 
-      {/* ── FOOTER BAR WITH ICONS ── */}
-      <div className="mt-3 pt-2 border-t border-slate-300 flex flex-wrap items-center justify-between text-[8.5px] text-slate-600 gap-x-2">
-        <div className="flex items-center gap-1">
-          <MapPin className="w-2.5 h-2.5 text-black shrink-0" />
-          <span className="truncate max-w-[200px]">{orgAddressStr}</span>
-        </div>
-        {org?.phone && (
+      {/* ── FOOTER BAR WITH ICONS & POWERED BY ── */}
+      <div className="mt-auto pt-3">
+        <div className="pt-2 border-t border-slate-300 flex flex-wrap items-center justify-between text-[8.5px] text-slate-600 gap-x-2">
           <div className="flex items-center gap-1">
-            <Phone className="w-2.5 h-2.5 text-black shrink-0" />
-            <span>{org.phone}</span>
+            <MapPin className="w-2.5 h-2.5 text-black shrink-0" />
+            <span className="break-words max-w-[200px]">{orgAddressStr}</span>
           </div>
-        )}
-        <div className="flex items-center gap-1.5">
-          <Globe className="w-2.5 h-2.5 text-black shrink-0" />
-          <span className="font-medium text-slate-700">{org?.email || "info@company.com"}</span>
+          {org?.phone && (
+            <div className="flex items-center gap-1">
+              <Phone className="w-2.5 h-2.5 text-black shrink-0" />
+              <span>{org.phone}</span>
+            </div>
+          )}
+          <div className="flex items-center gap-1.5">
+            <Globe className="w-2.5 h-2.5 text-black shrink-0" />
+            <span className="font-medium text-slate-700">{org?.email || "info@company.com"}</span>
+          </div>
         </div>
+        <div className="text-center text-[8.5px] font-bold text-slate-700 mt-2">
+          Thank you for your business!
+        </div>
+        <PoweredByAassay compact className="mt-1 pt-1.5" />
       </div>
     </div>
   );

@@ -20,6 +20,7 @@ import {
   startOfMonth,
   endOfMonth,
   subMonths,
+  addMonths,
   addDays,
   subDays,
   differenceInCalendarDays,
@@ -64,6 +65,8 @@ import {
   parseEmployeeSalaryStructure,
   getTotalAdvanceAmount,
   getMonthlyAdvanceDeduction,
+  getUpcomingMonthKeys,
+  formatMonthKeyLabel,
   WagerCalculatedSalary,
   WagerDayRecord,
   calculateWagerSalaryForPeriod,
@@ -116,7 +119,9 @@ export function SalariesTab() {
   const [savingRules, setSavingRules] = useState(false);
 
   const payrollRulesConfig: PayrollRulesConfig = useMemo(() => {
-    const raw = (org as any)?.invoice_preferences?.payroll_rules_config;
+    const raw =
+      (org as any)?.address?.payroll_rules_config ||
+      (org as any)?.invoice_preferences?.payroll_rules_config;
     if (raw && typeof raw === "object") {
       return {
         default_rule: { ...DEFAULT_PAYROLL_RULES_CONFIG.default_rule, ...(raw.default_rule || {}) },
@@ -131,17 +136,21 @@ export function SalariesTab() {
     if (!org?.id) return;
     setSavingRules(true);
     try {
-      const updatedPrefs = {
-        ...((org as any).invoice_preferences || {}),
+      const existingAddr =
+        (org as any)?.address && typeof (org as any).address === "object"
+          ? (org as any).address
+          : {};
+      const updatedAddress = {
+        ...existingAddr,
         payroll_rules_config: nextConfig,
       };
       const { error } = await (supabase as any)
         .from("organizations")
-        .update({ invoice_preferences: updatedPrefs })
+        .update({ address: updatedAddress })
         .eq("id", org.id);
       if (error) throw error;
-      setOrganization({ ...(org as any), invoice_preferences: updatedPrefs });
-      toast({ title: "Payroll Rules Saved", description: "Deduction & Sandwich Leave rules applied." });
+      setOrganization({ ...(org as any), address: updatedAddress });
+      toast({ title: "Payroll Rules Saved", description: "Deduction & Sandwich Leave rules saved to database." });
     } catch (err: any) {
       toast({ title: "Failed to save payroll rules", description: err.message, variant: "destructive" });
     } finally {
@@ -299,8 +308,11 @@ export function SalariesTab() {
   const [advanceModalOpen, setAdvanceModalOpen] = useState(false);
   const [advanceModalEmp, setAdvanceModalEmp] = useState<any | null>(null);
   const [advanceEntries, setAdvanceEntries] = useState<AdvancePaymentEntry[]>([]);
-  const [advanceMode, setAdvanceMode] = useState<"full_this_month" | "monthly_divide">("full_this_month");
+  const [advanceMode, setAdvanceMode] = useState<"full_this_month" | "monthly_divide" | "custom_schedule">("full_this_month");
   const [advanceDivideMonths, setAdvanceDivideMonths] = useState<number>(2);
+  const [advanceDivideMonthsInput, setAdvanceDivideMonthsInput] = useState<string>("2");
+  const [advanceCustomMonths, setAdvanceCustomMonths] = useState<string[]>([]);
+  const [advanceCustomSchedule, setAdvanceCustomSchedule] = useState<Record<string, string>>({});
   const [newAdvAmount, setNewAdvAmount] = useState("");
   const [newAdvDate, setNewAdvDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [newAdvNote, setNewAdvNote] = useState("");
@@ -318,6 +330,13 @@ export function SalariesTab() {
   const [exportEndDate, setExportEndDate] = useState<string>(() => format(endOfMonth(new Date()), "yyyy-MM-dd"));
   const [exportingExcel, setExportingExcel] = useState(false);
 
+  // Saved Payroll Runs Filters & Payslips State
+  const [payrollRunPayslips, setPayrollRunPayslips] = useState<any[]>([]);
+  const [runEmpFilter, setRunEmpFilter] = useState<string>("all");
+  const [runMonthFilter, setRunMonthFilter] = useState<string>("");
+  const [runAmountMin, setRunAmountMin] = useState<string>("");
+  const [runAmountMax, setRunAmountMax] = useState<string>("");
+
   // Load all foundational data
   const loadData = async () => {
     if (!org?.id) return;
@@ -330,8 +349,10 @@ export function SalariesTab() {
         leavesRes,
         holRes,
         runsRes,
+        psRes,
         empShiftsRes,
         shiftsRes,
+        orgFreshRes,
       ] = await Promise.all([
         (supabase as any).from("employees").select("*").eq("org_id", org.id).order("name"),
         (supabase as any).from("attendances").select("*").eq("org_id", org.id).gte("date", startDate).lte("date", endDate),
@@ -339,9 +360,19 @@ export function SalariesTab() {
         (supabase as any).from("leaves").select("*").eq("org_id", org.id),
         (supabase as any).from("holidays").select("*").eq("org_id", org.id),
         (supabase as any).from("payroll_runs").select("*").eq("org_id", org.id).order("created_at", { ascending: false }),
+        (supabase as any).from("payslips").select("id, run_id, employee_id, gross_salary, pf_employee, esic_employee, tds, other_deductions, net_pay, payment_status, working_days, present_days, paid_leave_days, lop_days").eq("org_id", org.id),
         (supabase as any).from("employee_shifts").select("*").eq("org_id", org.id),
         (supabase as any).from("shifts").select("*").eq("org_id", org.id),
+        (supabase as any).from("organizations").select("address").eq("id", org.id).maybeSingle(),
       ]);
+
+      if (orgFreshRes?.data?.address) {
+        const freshRules = orgFreshRes.data.address?.payroll_rules_config;
+        const curRules = (org as any)?.address?.payroll_rules_config;
+        if (JSON.stringify(freshRules || null) !== JSON.stringify(curRules || null)) {
+          setOrganization({ ...(org as any), address: orgFreshRes.data.address });
+        }
+      }
 
       const combinedAttendance = [...(attRes.data || []), ...(attOverviewRes.data || [])];
 
@@ -369,6 +400,7 @@ export function SalariesTab() {
       setLeaves(leavesRes.data || []);
       setHolidays(holRes.data || []);
       setPayrollRuns(runsRes.data || []);
+      setPayrollRunPayslips(psRes?.data || []);
       setEmployeeShifts(empShiftMap);
       setShifts(shiftsRes.data || []);
     } catch (err: any) {
@@ -442,6 +474,7 @@ export function SalariesTab() {
       employeeShifts,
       shifts,
       payrollRules: payrollRulesConfig,
+      org,
       overrides,
     });
   }, [monthlyEmployees, startDate, endDate, attendanceLogs, leaves, holidays, employeeShifts, shifts, overrides, org, payrollRulesConfig]);
@@ -462,9 +495,116 @@ export function SalariesTab() {
       weeklyOffs: (org as any)?.weekly_offs || [0],
       shifts,
       employeeShifts,
+      org,
       overrides: wagerOverrides,
     });
   }, [wagerEmployees, startDate, endDate, attendanceLogs, holidays, shifts, employeeShifts, wagerOverrides, org]);
+
+  // Filtered Payroll Runs (Employee Wise, Month Wise, Amount Range)
+  const filteredPayrollRuns = useMemo(() => {
+    const minAmt = runAmountMin.trim() !== "" ? Number(runAmountMin) : null;
+    const maxAmt = runAmountMax.trim() !== "" ? Number(runAmountMax) : null;
+
+    return payrollRuns.filter((run) => {
+      // Month wise filter (matches YYYY-MM)
+      if (runMonthFilter) {
+        const runMo = (run.month || (run.period_month ? String(run.period_month).slice(0, 7) : "") || (run.start_date ? String(run.start_date).slice(0, 7) : "")).slice(0, 7);
+        if (runMo !== runMonthFilter) return false;
+      }
+
+      // Employee wise filter
+      let targetAmount = Number(run.total_net || 0);
+      if (runEmpFilter !== "all") {
+        const matchingSlip = payrollRunPayslips.find(
+          (ps) => ps.run_id === run.id && ps.employee_id === runEmpFilter
+        );
+        if (!matchingSlip) return false;
+        targetAmount = Number(matchingSlip.net_pay || 0);
+      }
+
+      // Amount range filter
+      if (minAmt !== null && !Number.isNaN(minAmt) && targetAmount < minAmt) return false;
+      if (maxAmt !== null && !Number.isNaN(maxAmt) && targetAmount > maxAmt) return false;
+
+      return true;
+    });
+  }, [payrollRuns, payrollRunPayslips, runEmpFilter, runMonthFilter, runAmountMin, runAmountMax]);
+
+  const handleExportPayrollRunsExcel = () => {
+    if (filteredPayrollRuns.length === 0) {
+      toast({ title: "No Payroll Runs to Export", description: "No saved runs match your active filters.", variant: "destructive" });
+      return;
+    }
+    try {
+      const empNameMap = new Map<string, any>();
+      employees.forEach((e) => empNameMap.set(e.id, e));
+
+      const runsSheetData = filteredPayrollRuns.map((run, idx) => {
+        const slip = runEmpFilter !== "all"
+          ? payrollRunPayslips.find((ps) => ps.run_id === run.id && ps.employee_id === runEmpFilter)
+          : null;
+        return {
+          "S.No.": idx + 1,
+          "Cycle Title": run.title,
+          "Month": run.month || String(run.period_month || "").slice(0, 7),
+          "Start Date": run.start_date,
+          "End Date": run.end_date,
+          ...(runEmpFilter !== "all"
+            ? {
+                "Employee": empNameMap.get(runEmpFilter)?.name || runEmpFilter,
+                "Employee Gross (₹)": Number(slip?.gross_salary || 0),
+                "Employee Net Pay (₹)": Number(slip?.net_pay || 0),
+              }
+            : {
+                "Employees Count": run.total_employees,
+                "Total Gross (₹)": Number(run.total_gross || 0),
+                "Total Deductions (₹)": Number(run.total_deductions || 0),
+                "Total Net Paid (₹)": Number(run.total_net || 0),
+              }),
+          "Status": (run.status || "completed").toUpperCase(),
+          "Created At": safeFormatDate(run.created_at, "dd MMM yyyy, hh:mm a"),
+        };
+      });
+
+      const filteredRunIds = new Set(filteredPayrollRuns.map((r) => r.id));
+      const runById = new Map(filteredPayrollRuns.map((r) => [r.id, r]));
+      const slipsSheetData = payrollRunPayslips
+        .filter((ps) => filteredRunIds.has(ps.run_id) && (runEmpFilter === "all" || ps.employee_id === runEmpFilter))
+        .map((ps, idx) => {
+          const emp = empNameMap.get(ps.employee_id);
+          const run = runById.get(ps.run_id);
+          return {
+            "S.No.": idx + 1,
+            "Payroll Cycle": run?.title || "-",
+            "Month": run?.month || "-",
+            "Employee Code": emp?.employee_code || "-",
+            "Employee Name": emp?.name || "-",
+            "Working Days": ps.working_days,
+            "Present Days": ps.present_days,
+            "Paid Leave Days": ps.paid_leave_days,
+            "LOP Days": ps.lop_days,
+            "Gross Salary (₹)": Number(ps.gross_salary || 0),
+            "PF (₹)": Number(ps.pf_employee || 0),
+            "ESIC (₹)": Number(ps.esic_employee || 0),
+            "TDS (₹)": Number(ps.tds || 0),
+            "Other / Advance Deductions (₹)": Number(ps.other_deductions || 0),
+            "Net Pay (₹)": Number(ps.net_pay || 0),
+            "Payment Status": (ps.payment_status || "unpaid").toUpperCase(),
+          };
+        });
+
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(runsSheetData), "Payroll Runs");
+      if (slipsSheetData.length > 0) {
+        XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(slipsSheetData), "Employee Payslips");
+      }
+      const suffix = runMonthFilter || "All_Months";
+      XLSX.writeFile(wb, `AassayBiz_Payroll_Runs_${suffix}.xlsx`);
+      toast({ title: "Payroll Runs Exported", description: `Exported ${filteredPayrollRuns.length} run(s) to Excel.` });
+    } catch (err: any) {
+      toast({ title: "Export Failed", description: err.message, variant: "destructive" });
+    }
+  };
 
   // Filtered Monthly
   const filteredSalaries = useMemo(() => {
@@ -979,7 +1119,7 @@ export function SalariesTab() {
 
     const dedAmount =
       wagerAdvEntries.length > 0
-        ? getMonthlyAdvanceDeduction(updatedStruct)
+        ? getMonthlyAdvanceDeduction(updatedStruct, endDate.slice(0, 7))
         : Number(wagerAdjustForm.deductions) || 0;
 
     setWagerOverrides({
@@ -1020,8 +1160,32 @@ export function SalariesTab() {
     const struct = empRow.salary_structure && typeof empRow.salary_structure === "object" ? empRow.salary_structure : {};
     setAdvanceModalEmp(empRow);
     setAdvanceEntries(Array.isArray(struct.advance_entries) ? struct.advance_entries : []);
-    setAdvanceMode(struct.advance_deduction_mode === "monthly_divide" ? "monthly_divide" : "full_this_month");
-    setAdvanceDivideMonths(Math.max(1, Number(struct.advance_divide_months) || 2));
+    const mode =
+      struct.advance_deduction_mode === "custom_schedule"
+        ? "custom_schedule"
+        : struct.advance_deduction_mode === "monthly_divide"
+        ? "monthly_divide"
+        : "full_this_month";
+    setAdvanceMode(mode);
+    const divMonths = Math.max(1, Number(struct.advance_divide_months) || 2);
+    setAdvanceDivideMonths(divMonths);
+    setAdvanceDivideMonthsInput(String(divMonths));
+
+    const baseMonthKey = endDate ? endDate.slice(0, 7) : format(new Date(), "yyyy-MM");
+    const defaultMonths = getUpcomingMonthKeys(baseMonthKey, 3);
+    const savedSched =
+      struct.advance_custom_schedule && typeof struct.advance_custom_schedule === "object"
+        ? struct.advance_custom_schedule
+        : {};
+    const mergedMonths = Array.from(new Set([...defaultMonths, ...Object.keys(savedSched).filter((k) => /^\d{4}-\d{2}$/.test(k))])).sort();
+    setAdvanceCustomMonths(mergedMonths);
+    const schedStr: Record<string, string> = {};
+    mergedMonths.forEach((m) => {
+      const val = Number(savedSched[m]);
+      schedStr[m] = val > 0 ? String(val) : "";
+    });
+    setAdvanceCustomSchedule(schedStr);
+
     setNewAdvAmount("");
     setNewAdvDate(new Date().toISOString().slice(0, 10));
     setNewAdvNote("");
@@ -1055,11 +1219,18 @@ export function SalariesTab() {
         advanceModalEmp.salary_structure && typeof advanceModalEmp.salary_structure === "object"
           ? advanceModalEmp.salary_structure
           : {};
+      const parsedDivideMonths = Math.max(1, Math.min(60, parseInt(advanceDivideMonthsInput, 10) || advanceDivideMonths || 1));
+      const cleanCustomSchedule: Record<string, number> = {};
+      advanceCustomMonths.forEach((mKey) => {
+        const amt = Number(advanceCustomSchedule[mKey]);
+        if (amt > 0) cleanCustomSchedule[mKey] = +amt.toFixed(2);
+      });
       const updatedStruct = {
         ...existingStruct,
         advance_entries: advanceEntries,
         advance_deduction_mode: advanceMode,
-        advance_divide_months: advanceMode === "monthly_divide" ? Math.max(1, Number(advanceDivideMonths) || 2) : 1,
+        advance_divide_months: advanceMode === "monthly_divide" ? parsedDivideMonths : 1,
+        advance_custom_schedule: cleanCustomSchedule,
       };
       const { error } = await (supabase as any)
         .from("employees")
@@ -1142,32 +1313,60 @@ export function SalariesTab() {
     try {
       const monthLabel = format(parseISO(startDate), "MMMM yyyy");
       const title = `Payroll (${format(parseISO(startDate), "dd MMM")} - ${format(parseISO(endDate), "dd MMM yyyy")})`;
+      const periodMonth = format(parseISO(startDate), "yyyy-MM-01");
+      const monthStr = format(parseISO(startDate), "yyyy-MM");
 
-      const { data: run, error: runError } = await (supabase as any)
+      const runPayload = {
+        org_id: org.id,
+        title,
+        month: monthStr,
+        period_month: periodMonth,
+        start_date: startDate,
+        end_date: endDate,
+        total_employees: calculatedSalaries.length,
+        total_gross: totals.gross,
+        total_deductions: totals.deductions,
+        total_net: totals.net,
+        status: "completed",
+        metadata: {
+          calculated_at: new Date().toISOString(),
+          total_overtime_hours: totals.overtimeHours,
+          total_overtime_pay: totals.overtimePay,
+          overrides,
+        },
+      };
+
+      // Check if a payroll_run already exists for (org_id, period_month) to avoid duplicate key constraint error
+      const { data: existingRun } = await (supabase as any)
         .from("payroll_runs")
-        .insert({
-          org_id: org.id,
-          title,
-          month: format(parseISO(startDate), "yyyy-MM"),
-          period_month: format(parseISO(startDate), "yyyy-MM-01"),
-          start_date: startDate,
-          end_date: endDate,
-          total_employees: calculatedSalaries.length,
-          total_gross: totals.gross,
-          total_deductions: totals.deductions,
-          total_net: totals.net,
-          status: "completed",
-          metadata: {
-            calculated_at: new Date().toISOString(),
-            total_overtime_hours: totals.overtimeHours,
-            total_overtime_pay: totals.overtimePay,
-            overrides,
-          },
-        })
-        .select("*")
-        .single();
+        .select("id")
+        .eq("org_id", org.id)
+        .eq("period_month", periodMonth)
+        .maybeSingle();
 
-      if (runError) throw runError;
+      let run: any = null;
+      let isUpdate = false;
+      if (existingRun?.id) {
+        isUpdate = true;
+        const { data: updatedRun, error: updateErr } = await (supabase as any)
+          .from("payroll_runs")
+          .update(runPayload)
+          .eq("id", existingRun.id)
+          .select("*")
+          .single();
+        if (updateErr) throw updateErr;
+        run = updatedRun;
+        // Replace previous payslips for this run
+        await (supabase as any).from("payslips").delete().eq("run_id", run.id);
+      } else {
+        const { data: insertedRun, error: runError } = await (supabase as any)
+          .from("payroll_runs")
+          .insert(runPayload)
+          .select("*")
+          .single();
+        if (runError) throw runError;
+        run = insertedRun;
+      }
 
       const payslipRows = calculatedSalaries.map((s) => ({
         run_id: run.id,
@@ -1232,8 +1431,8 @@ export function SalariesTab() {
       }
 
       toast({
-        title: "Payroll Run Created Successfully",
-        description: `Saved payroll run for ${calculatedSalaries.length} employees with total net payout of ${formatCurrency(totals.net, currency)}. Journal entry posted.`,
+        title: isUpdate ? "Payroll Run Updated Successfully" : "Payroll Run Created Successfully",
+        description: `${isUpdate ? "Updated" : "Saved"} payroll run for ${calculatedSalaries.length} employees with total net payout of ${formatCurrency(totals.net, currency)}. Journal entry posted.`,
       });
 
       loadData();
@@ -1693,6 +1892,16 @@ export function SalariesTab() {
 
                           <TableCell className="text-right whitespace-nowrap">
                             <div className="flex items-center justify-end gap-1">
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="h-7 text-xs px-2 gap-1 bg-rose-50 hover:bg-rose-100 border-rose-300 text-rose-900"
+                                onClick={() => openAdvanceModal(s.employee_id)}
+                                title="Add or Manage Advance Payments"
+                              >
+                                <Wallet className="w-3 h-3 text-rose-600" />
+                                Advance Payment
+                              </Button>
                               <Button
                                 size="sm"
                                 variant="outline"
@@ -2305,34 +2514,134 @@ export function SalariesTab() {
         {/* TAB 4: Payroll Run History */}
         <TabsContent value="history" className="space-y-4">
           <Card>
-            <CardHeader>
-              <CardTitle className="text-lg font-bold">Saved Payroll Runs</CardTitle>
-              <CardDescription>
-                Historical processed payroll cycles and generated employee payslips.
-              </CardDescription>
+            <CardHeader className="space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <CardTitle className="text-lg font-bold">Saved Payroll Runs ({filteredPayrollRuns.length})</CardTitle>
+                  <CardDescription>
+                    Historical processed payroll cycles and generated employee payslips.
+                  </CardDescription>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={handleExportPayrollRunsExcel}
+                  className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold gap-1.5 w-fit"
+                >
+                  <FileSpreadsheet className="w-4 h-4" />
+                  Export Excel ({filteredPayrollRuns.length})
+                </Button>
+              </div>
+
+              {/* Filters: Employee Wise, Month Wise, Amount Range */}
+              <div className="flex flex-wrap items-end gap-3 pt-2 border-t">
+                {/* Employee Wise */}
+                <div className="space-y-1">
+                  <Label className="text-[11px] font-semibold text-muted-foreground">Employee Wise</Label>
+                  <select
+                    value={runEmpFilter}
+                    onChange={(e) => setRunEmpFilter(e.target.value)}
+                    className="h-8 px-2.5 rounded-md border border-input bg-background text-xs font-medium min-w-[170px] cursor-pointer"
+                  >
+                    <option value="all">All Employees</option>
+                    {employees.map((e) => (
+                      <option key={e.id} value={e.id}>
+                        {e.name} {e.employee_code ? `(${e.employee_code})` : ""}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* Month Wise */}
+                <div className="space-y-1">
+                  <Label className="text-[11px] font-semibold text-muted-foreground">Month Wise</Label>
+                  <Input
+                    type="month"
+                    value={runMonthFilter}
+                    onChange={(e) => setRunMonthFilter(e.target.value)}
+                    className="h-8 w-40 text-xs"
+                  />
+                </div>
+
+                {/* Amount Wise Range */}
+                <div className="space-y-1">
+                  <Label className="text-[11px] font-semibold text-muted-foreground">Amount Range (₹ Net Pay)</Label>
+                  <div className="flex items-center gap-1.5">
+                    <Input
+                      type="number"
+                      placeholder="Min ₹"
+                      value={runAmountMin}
+                      onChange={(e) => setRunAmountMin(e.target.value)}
+                      className="h-8 w-24 text-xs"
+                    />
+                    <span className="text-xs text-muted-foreground">to</span>
+                    <Input
+                      type="number"
+                      placeholder="Max ₹"
+                      value={runAmountMax}
+                      onChange={(e) => setRunAmountMax(e.target.value)}
+                      className="h-8 w-24 text-xs"
+                    />
+                  </div>
+                </div>
+
+                {(runEmpFilter !== "all" || runMonthFilter !== "" || runAmountMin !== "" || runAmountMax !== "") && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      setRunEmpFilter("all");
+                      setRunMonthFilter("");
+                      setRunAmountMin("");
+                      setRunAmountMax("");
+                    }}
+                    className="h-8 text-xs text-muted-foreground hover:text-foreground"
+                  >
+                    Clear Filters
+                  </Button>
+                )}
+              </div>
             </CardHeader>
             <CardContent className="p-0 overflow-auto">
               <Table>
                 <TableHeader>
                   <TableRow>
                     <TableHead>Cycle Title / Period</TableHead>
-                    <TableHead className="text-center">Employees</TableHead>
-                    <TableHead className="text-right">Total Gross</TableHead>
-                    <TableHead className="text-right">Total Deductions</TableHead>
-                    <TableHead className="text-right font-bold">Total Net Paid</TableHead>
+                    <TableHead className="text-center">{runEmpFilter !== "all" ? "Selected Employee" : "Employees"}</TableHead>
+                    <TableHead className="text-right">{runEmpFilter !== "all" ? "Emp Gross" : "Total Gross"}</TableHead>
+                    <TableHead className="text-right">{runEmpFilter !== "all" ? "Emp Deductions" : "Total Deductions"}</TableHead>
+                    <TableHead className="text-right font-bold">{runEmpFilter !== "all" ? "Emp Net Paid" : "Total Net Paid"}</TableHead>
                     <TableHead>Created At</TableHead>
                     <TableHead className="text-center">Status</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {payrollRuns.length === 0 ? (
+                  {filteredPayrollRuns.length === 0 ? (
                     <TableRow>
                       <TableCell colSpan={7} className="text-center py-10 text-muted-foreground">
-                        No saved payroll runs yet. Click "Save & Process Payroll" on the calculated salaries tab.
+                        {payrollRuns.length === 0
+                          ? 'No saved payroll runs yet. Click "Save & Process Payroll" on the calculated salaries tab.'
+                          : "No payroll runs match the active filters."}
                       </TableCell>
                     </TableRow>
                   ) : (
-                    payrollRuns.map((run) => (
+                    filteredPayrollRuns.map((run) => {
+                      const empSlip =
+                        runEmpFilter !== "all"
+                          ? payrollRunPayslips.find((ps) => ps.run_id === run.id && ps.employee_id === runEmpFilter)
+                          : null;
+                      const empName =
+                        runEmpFilter !== "all"
+                          ? employees.find((e) => e.id === runEmpFilter)?.name || "Selected"
+                          : null;
+                      const displayGross = empSlip ? Number(empSlip.gross_salary || 0) : Number(run.total_gross || 0);
+                      const displayDed = empSlip
+                        ? Number(empSlip.pf_employee || 0) + Number(empSlip.esic_employee || 0) + Number(empSlip.tds || 0) + Number(empSlip.other_deductions || 0)
+                        : Number(run.total_deductions || 0);
+                      const displayNet = empSlip ? Number(empSlip.net_pay || 0) : Number(run.total_net || 0);
+
+                      return (
                       <TableRow key={run.id} className="hover:bg-slate-50/60">
                         <TableCell className="font-medium">
                           <div className="font-bold text-foreground">{run.title}</div>
@@ -2342,19 +2651,23 @@ export function SalariesTab() {
                         </TableCell>
 
                         <TableCell className="text-center font-bold">
-                          {run.total_employees}
+                          {empName ? (
+                            <Badge variant="outline" className="text-xs">{empName}</Badge>
+                          ) : (
+                            run.total_employees
+                          )}
                         </TableCell>
 
                         <TableCell className="text-right font-semibold text-foreground">
-                          {formatCurrency(run.total_gross, currency)}
+                          {formatCurrency(displayGross, currency)}
                         </TableCell>
 
                         <TableCell className="text-right text-red-600 font-semibold">
-                          -{formatCurrency(run.total_deductions, currency)}
+                          -{formatCurrency(displayDed, currency)}
                         </TableCell>
 
                         <TableCell className="text-right font-black text-emerald-600">
-                          {formatCurrency(run.total_net, currency)}
+                          {formatCurrency(displayNet, currency)}
                         </TableCell>
 
                         <TableCell className="text-xs text-muted-foreground">
@@ -2367,7 +2680,8 @@ export function SalariesTab() {
                           </Badge>
                         </TableCell>
                       </TableRow>
-                    ))
+                      );
+                    })
                   )}
                 </TableBody>
               </Table>
@@ -2811,8 +3125,29 @@ export function SalariesTab() {
         </Dialog>
       )}
 
-      {/* Dedicated Advance Payment Modal (Multi-Entry + Full / Monthly Divide) */}
-      {advanceModalOpen && advanceModalEmp && (
+      {/* Dedicated Advance Payment Modal (Multi-Entry + Full / Monthly Divide / Custom Schedule) */}
+      {advanceModalOpen && advanceModalEmp && (() => {
+        const activeMonthKey = endDate ? endDate.slice(0, 7) : format(new Date(), "yyyy-MM");
+        const totalAdv = advanceEntries.reduce((s, e) => s + (Number(e.amount) || 0), 0);
+        const effectiveDivMonths = Math.max(1, parseInt(advanceDivideMonthsInput, 10) || advanceDivideMonths || 1);
+        const numericCustomSchedule: Record<string, number> = {};
+        advanceCustomMonths.forEach((mKey) => {
+          const v = Number(advanceCustomSchedule[mKey]);
+          if (v > 0) numericCustomSchedule[mKey] = v;
+        });
+        const thisMonthDed = getMonthlyAdvanceDeduction(
+          {
+            advance_entries: advanceEntries,
+            advance_deduction_mode: advanceMode,
+            advance_divide_months: effectiveDivMonths,
+            advance_custom_schedule: numericCustomSchedule,
+          },
+          activeMonthKey
+        );
+        const scheduledTotal = Object.values(numericCustomSchedule).reduce((s, v) => s + v, 0);
+        const remainingUnscheduled = +(totalAdv - scheduledTotal).toFixed(2);
+
+        return (
         <Dialog open={advanceModalOpen} onOpenChange={setAdvanceModalOpen}>
           <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto">
             <DialogHeader>
@@ -2821,7 +3156,7 @@ export function SalariesTab() {
                 Advance Payment: {advanceModalEmp.name}
               </DialogTitle>
               <CardDescription>
-                Add multiple advance payment entries and choose whether to deduct full in this month or divide monthly.
+                Add multiple advance entries and choose full, equal monthly installments, or custom month-by-month deduction.
               </CardDescription>
             </DialogHeader>
 
@@ -2831,26 +3166,21 @@ export function SalariesTab() {
                 <div>
                   <div className="text-[11px] font-semibold text-rose-800 uppercase">Total Advance</div>
                   <div className="text-xl font-black text-rose-700">
-                    {formatCurrency(advanceEntries.reduce((s, e) => s + (Number(e.amount) || 0), 0), currency)}
+                    {formatCurrency(totalAdv, currency)}
                   </div>
                 </div>
                 <div className="text-right">
-                  <div className="text-[11px] font-semibold text-slate-600 uppercase">This Month Deduction</div>
+                  <div className="text-[11px] font-semibold text-slate-600 uppercase">
+                    {formatMonthKeyLabel(activeMonthKey)} Deduction
+                  </div>
                   <div className="text-base font-bold text-slate-900">
-                    {formatCurrency(
-                      getMonthlyAdvanceDeduction({
-                        advance_entries: advanceEntries,
-                        advance_deduction_mode: advanceMode,
-                        advance_divide_months: advanceDivideMonths,
-                      }),
-                      currency
-                    )}
+                    {formatCurrency(thisMonthDed, currency)}
                   </div>
                 </div>
               </div>
 
               {/* Deduction Mode */}
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <button
                   type="button"
                   onClick={() => setAdvanceMode("full_this_month")}
@@ -2860,7 +3190,7 @@ export function SalariesTab() {
                       : "border-slate-200 bg-white hover:border-slate-300"
                   }`}
                 >
-                  <div className="text-xs font-bold">Deduct Full in This Month</div>
+                  <div className="text-xs font-bold">Full This Month</div>
                   <div className="text-[10px] text-muted-foreground">100% cut in current month</div>
                 </button>
                 <button
@@ -2873,7 +3203,24 @@ export function SalariesTab() {
                   }`}
                 >
                   <div className="text-xs font-bold">Divide Monthly</div>
-                  <div className="text-[10px] text-muted-foreground">Split across installments</div>
+                  <div className="text-[10px] text-muted-foreground">Equal split across months</div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAdvanceMode("custom_schedule");
+                    if (advanceCustomMonths.length === 0) {
+                      setAdvanceCustomMonths(getUpcomingMonthKeys(activeMonthKey, 3));
+                    }
+                  }}
+                  className={`p-2.5 rounded-lg border text-left transition-all cursor-pointer ${
+                    advanceMode === "custom_schedule"
+                      ? "border-blue-600 bg-blue-50 ring-1 ring-blue-600"
+                      : "border-slate-200 bg-white hover:border-slate-300"
+                  }`}
+                >
+                  <div className="text-xs font-bold">Custom Schedule</div>
+                  <div className="text-[10px] text-muted-foreground">Set exact ₹ per month</div>
                 </button>
               </div>
 
@@ -2885,20 +3232,130 @@ export function SalariesTab() {
                     min={1}
                     max={60}
                     className="h-8 w-20 text-xs font-bold bg-white"
-                    value={advanceDivideMonths}
-                    onChange={(e) => setAdvanceDivideMonths(Math.max(1, Number(e.target.value) || 1))}
+                    value={advanceDivideMonthsInput}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      if (raw === "" || /^\d+$/.test(raw)) {
+                        setAdvanceDivideMonthsInput(raw);
+                        const parsed = parseInt(raw, 10);
+                        if (parsed >= 1) {
+                          setAdvanceDivideMonths(Math.min(60, parsed));
+                        }
+                      }
+                    }}
+                    onBlur={() => {
+                      const parsed = parseInt(advanceDivideMonthsInput, 10);
+                      const clamped = Math.max(1, Math.min(60, isNaN(parsed) ? 1 : parsed));
+                      setAdvanceDivideMonths(clamped);
+                      setAdvanceDivideMonthsInput(String(clamped));
+                    }}
                   />
                   <span className="text-xs text-blue-700 font-semibold">
-                    {formatCurrency(
-                      getMonthlyAdvanceDeduction({
-                        advance_entries: advanceEntries,
-                        advance_deduction_mode: advanceMode,
-                        advance_divide_months: advanceDivideMonths,
-                      }),
-                      currency
-                    )}{" "}
-                    / month
+                    {formatCurrency(thisMonthDed, currency)} / month
                   </span>
+                </div>
+              )}
+
+              {advanceMode === "custom_schedule" && (
+                <div className="p-3 rounded-lg bg-blue-50/50 border border-blue-200 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <Label className="text-xs font-semibold text-blue-950">Month-wise Deduction Plan (₹)</Label>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-7 text-[11px] px-2 bg-white"
+                      onClick={() => {
+                        const last = advanceCustomMonths[advanceCustomMonths.length - 1] || activeMonthKey;
+                        const nextKey = format(addMonths(parseISO(`${last}-01`), 1), "yyyy-MM");
+                        if (!advanceCustomMonths.includes(nextKey)) {
+                          setAdvanceCustomMonths((prev) => [...prev, nextKey]);
+                        }
+                      }}
+                    >
+                      + Add Next Month
+                    </Button>
+                  </div>
+
+                  <div className="space-y-1.5 max-h-44 overflow-y-auto pr-0.5">
+                    {advanceCustomMonths.map((mKey, idx) => {
+                      const isCurrent = mKey === activeMonthKey;
+                      const nextKey = format(addMonths(parseISO(`${activeMonthKey}-01`), 1), "yyyy-MM");
+                      const isNext = mKey === nextKey;
+                      return (
+                        <div key={mKey} className="flex items-center gap-2 bg-white px-2.5 py-1.5 rounded-md border">
+                          <div className="flex-1 min-w-0 flex items-center gap-1.5">
+                            <span className="text-xs font-semibold text-slate-800">{formatMonthKeyLabel(mKey)}</span>
+                            {isCurrent && (
+                              <Badge variant="secondary" className="text-[10px] px-1.5 py-0 h-4 bg-blue-100 text-blue-700">
+                                This Month
+                              </Badge>
+                            )}
+                            {isNext && (
+                              <Badge variant="secondary" className="text-[10px] px-1.5 py-0 h-4 bg-amber-100 text-amber-800">
+                                Next Month
+                              </Badge>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-1">
+                            <span className="text-xs text-muted-foreground">₹</span>
+                            <Input
+                              type="number"
+                              min={0}
+                              placeholder="0"
+                              className="h-7 w-28 text-xs font-semibold text-right"
+                              value={advanceCustomSchedule[mKey] ?? ""}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setAdvanceCustomSchedule((prev) => ({ ...prev, [mKey]: val }));
+                              }}
+                            />
+                          </div>
+                          {idx >= 2 ? (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              className="h-6 w-6 text-slate-400 hover:text-red-600 shrink-0"
+                              onClick={() => {
+                                setAdvanceCustomMonths((prev) => prev.filter((k) => k !== mKey));
+                                setAdvanceCustomSchedule((prev) => {
+                                  const copy = { ...prev };
+                                  delete copy[mKey];
+                                  return copy;
+                                });
+                              }}
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </Button>
+                          ) : (
+                            <div className="w-6 shrink-0" />
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex items-center justify-between text-[11px] pt-1 border-t border-blue-200/70">
+                    <span className="text-slate-600">
+                      Scheduled: <strong className="text-slate-900">{formatCurrency(scheduledTotal, currency)}</strong>
+                    </span>
+                    <span
+                      className={
+                        remainingUnscheduled < 0
+                          ? "font-semibold text-red-600"
+                          : remainingUnscheduled === 0
+                          ? "font-semibold text-emerald-700"
+                          : "font-semibold text-amber-700"
+                      }
+                    >
+                      {remainingUnscheduled < 0
+                        ? `Exceeds by ${formatCurrency(Math.abs(remainingUnscheduled), currency)}`
+                        : remainingUnscheduled === 0
+                        ? "Fully scheduled"
+                        : `Remaining: ${formatCurrency(remainingUnscheduled, currency)}`}
+                    </span>
+                  </div>
                 </div>
               )}
 
@@ -2988,7 +3445,8 @@ export function SalariesTab() {
             </DialogFooter>
           </DialogContent>
         </Dialog>
-      )}
+        );
+      })()}
 
       {/* Wager Punch Editor & Time Logs Modal */}
       {wagerPunchModalOpen && selectedWagerForPunches && (

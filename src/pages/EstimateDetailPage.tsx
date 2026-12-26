@@ -18,7 +18,7 @@ import { getOrCreatePortalToken, portalUrl } from "@/lib/share";
 import { getWhatsappTemplate, compileWhatsappMessage, openWhatsappShare } from "@/lib/whatsapp";
 import { useAutoEmailPDF } from "@/hooks/useAutoEmailPDF";
 import { buildBrandedEmailHtml } from "@/lib/brand-email-template";
-import html2canvas from "html2canvas";
+import { captureElementToCanvas, applyPaperDimensionsToClone } from "@/lib/pdfUtils";
 import { jsPDF } from "jspdf";
 import { useSubscription } from "@/hooks/use-subscription";
 import { normalizePlanKey, canSendDirectEmailOrWhatsApp } from "@/lib/subscription";
@@ -152,9 +152,12 @@ export default function EstimateDetailPage() {
     navigate(`/invoices/${inv.id}`);
   };
 
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
+
   const generatePDFBlob = React.useCallback(async (): Promise<Blob | null> => {
     if (!org || !estimate) return null;
-    const target = document.getElementById("invoice-print-view")?.firstElementChild as HTMLElement;
+    const container = document.getElementById("invoice-print-view");
+    const target = (container?.querySelector(".invoice-printable") as HTMLElement) || (container?.firstElementChild as HTMLElement);
     if (!target) return null;
 
     const paperSizes: Record<string, [number, number]> = {
@@ -164,54 +167,68 @@ export default function EstimateDetailPage() {
     const [pW, pH] = paperSizes[paperKey] || paperSizes.a4;
     const targetPxWidth = Math.round(pW * 3.779528);
     
-    const canvas = await html2canvas(target, {
-      scale: 1,
+    const canvas = await captureElementToCanvas(target, {
+      scale: 2.5,
       useCORS: true,
       logging: false,
       backgroundColor: "#ffffff",
       windowWidth: targetPxWidth,
       onclone: (clonedDoc) => {
-        const el = (clonedDoc.getElementById("invoice-print-view")?.firstElementChild as HTMLElement) || (clonedDoc.body.firstElementChild as HTMLElement);
-        if (el) {
-          el.style.width = `${targetPxWidth}px`;
-          el.style.maxWidth = `${targetPxWidth}px`;
-          el.style.minWidth = `${targetPxWidth}px`;
-          el.style.boxShadow = "none";
-          el.style.border = "none";
-          el.style.borderRadius = "0";
-          el.style.margin = "0";
-        }
+        const el =
+          (clonedDoc.getElementById("invoice-print-view")?.querySelector(".invoice-printable") as HTMLElement) ||
+          (clonedDoc.getElementById("invoice-print-view")?.firstElementChild as HTMLElement) ||
+          (clonedDoc.body.firstElementChild as HTMLElement);
+        applyPaperDimensionsToClone(el, pW, pH, paperKey);
       },
     });
 
-    const imgData = canvas.toDataURL("image/jpeg", 0.7);
+    const imgData = canvas.toDataURL("image/png");
     const imgWmm = pW;
     const imgHmm = (canvas.height * imgWmm) / canvas.width;
 
     if (paperKey === "pos80") {
       const pageH = imgHmm + 4;
       const pdf = new jsPDF("p", "mm", [pW, pageH]);
-      pdf.addImage(imgData, "JPEG", 0, 2, pW, imgHmm);
+      pdf.addImage(imgData, "PNG", 0, 2, pW, imgHmm, undefined, "FAST");
       return pdf.output('blob');
     }
 
     const pdf = new jsPDF("p", "mm", [pW, pH]);
     if (imgHmm <= pH + 3) {
-      pdf.addImage(imgData, "JPEG", 0, 0, pW, Math.min(imgHmm, pH));
+      pdf.addImage(imgData, "PNG", 0, 0, pW, Math.min(imgHmm, pH), undefined, "FAST");
     } else {
       let heightLeft = imgHmm;
       let position = 0;
-      pdf.addImage(imgData, "JPEG", 0, position, pW, imgHmm);
+      pdf.addImage(imgData, "PNG", 0, position, pW, imgHmm, undefined, "FAST");
       heightLeft -= pH;
       while (heightLeft > 0) {
         position -= pH;
         pdf.addPage([pW, pH]);
-        pdf.addImage(imgData, "JPEG", 0, position, pW, imgHmm);
+        pdf.addImage(imgData, "PNG", 0, position, pW, imgHmm, undefined, "FAST");
         heightLeft -= pH;
       }
     }
     return pdf.output('blob');
-  }, [estimate, org]);
+  }, [estimate, org, client, enhancedLines]);
+
+  const handleDownloadPDF = async () => {
+    setDownloadingPdf(true);
+    try {
+      const blob = await generatePDFBlob();
+      if (blob) {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `${estimate?.estimate_number || "quotation"}.pdf`;
+        a.click();
+        URL.revokeObjectURL(url);
+      }
+    } catch (err: any) {
+      toast({ title: "PDF Download Failed", description: err?.message || "Could not generate PDF", variant: "destructive" });
+    } finally {
+      setDownloadingPdf(false);
+    }
+  };
 
   const fullEstimateData = React.useMemo(() => {
     if (!estimate) return null;
@@ -219,6 +236,8 @@ export default function EstimateDetailPage() {
     const cName = cl.display_name || cl.company_name || cl.name || "";
     const cAddress = cl.billing_address || estimate.billing_address || null;
     const cShipping = cl.shipping_address || estimate.shipping_address || null;
+    const totalTaxVal = Number((estimate as any).total_tax ?? (estimate as any).tax_total ?? 0);
+    const totalDiscountVal = Number((estimate as any).total_discount ?? (estimate as any).discount_total ?? 0);
     const clientObj = {
       ...cl,
       display_name: cName,
@@ -229,11 +248,18 @@ export default function EstimateDetailPage() {
       shipping_address: cShipping,
       tax_number: cl.tax_number || cl.gstin || "",
       gst_number: cl.tax_number || cl.gstin || "",
+      gstin: cl.gstin || cl.tax_number || "",
       phone: cl.phone || cl.mobile || "",
       email: cl.email || "",
     };
     return {
       ...estimate,
+      estimate_date: (estimate as any).estimate_date || estimate.issue_date,
+      due_date: estimate.expiry_date || (estimate as any).due_date,
+      total_tax: totalTaxVal,
+      tax_total: totalTaxVal,
+      total_discount: totalDiscountVal,
+      discount_total: totalDiscountVal,
       clients: clientObj,
       client: clientObj,
       client_name: cName,
@@ -465,8 +491,12 @@ export default function EstimateDetailPage() {
             <MessageCircle className="mr-1 h-4 w-4 text-emerald-600" /> Send WhatsApp Text
             {!canSend && <Lock className="ml-1 h-3.5 w-3.5 text-amber-500" />}
           </Button>
+          <Button variant="outline" onClick={handleDownloadPDF} disabled={downloadingPdf}>
+            {downloadingPdf ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <Download className="mr-1 h-4 w-4" />}
+            {downloadingPdf ? "Generating..." : "Download PDF"}
+          </Button>
           <Button variant="outline" onClick={() => window.print()}>
-            <FileDown className="mr-1 h-4 w-4" /> Save PDF
+            <FileDown className="mr-1 h-4 w-4" /> Print / Save PDF
           </Button>
         </div>
       </div>

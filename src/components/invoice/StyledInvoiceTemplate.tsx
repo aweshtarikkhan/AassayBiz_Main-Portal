@@ -1,5 +1,6 @@
 import { InvoiceTotalsTable } from "./InvoiceTotalsTable";
 import { getAdaptiveCompanyNameStyle, splitCompanyNameIntoTwoLines } from "@/lib/document-templates";
+import { OrgSignatureVisual, resolveOrgLogoUrl, resolveDocumentMeta, resolvePaymentQrDetails, resolvePartyGst, resolveInvoiceBankDetails, PoweredByAassay } from "./OrgBrandingHelpers";
 import { resolveLineTaxRate, computeDocumentTotals, computeLineFinancials } from "@/lib/invoiceCalculations";
 import { QRCodeSVG } from "qrcode.react";
 import { CorporateBlueInvoiceTemplate } from "./CorporateBlueInvoiceTemplate";
@@ -138,7 +139,7 @@ export function StyledInvoiceTemplate({ org, invoice, lines, fmt, type = "invoic
   }
 
   // Dedicated Retail A5 & POS Templates
-  if (tplStyle === "retail_classic") {
+  if (tplStyle === "retail_classic" && isRetailOrg(org)) {
     return (
       <RetailClassicInvoiceTemplate
         org={org}
@@ -153,7 +154,7 @@ export function StyledInvoiceTemplate({ org, invoice, lines, fmt, type = "invoic
     );
   }
 
-  if (tplStyle === "retail_a5" || (paperSize === "a5" && isRetailOrg(org))) {
+  if ((tplStyle === "retail_a5" && isRetailOrg(org)) || (paperSize === "a5" && isRetailOrg(org))) {
     return (
       <RetailA5InvoiceTemplate
         org={org}
@@ -239,7 +240,9 @@ export function StyledInvoiceTemplate({ org, invoice, lines, fmt, type = "invoic
 
   const accent = (org?.template_accent_color as string) || "#2563eb";
   const font = (org?.template_font as string) || "Inter, system-ui, sans-serif";
-  const showLogo = org?.template_show_logo !== false;
+  const logoUrl = resolveOrgLogoUrl(org, invoice);
+  const { number, formattedDate, formattedDueDate, hideDueDate } = resolveDocumentMeta(invoice, type);
+  const qrDetails = resolvePaymentQrDetails(org, invoice, type);
 
   const { line1: orgLine1, line2: orgLine2 } = splitCompanyNameIntoTwoLines(org?.name);
   const isRetailDoc = Boolean((invoice?.metadata as any)?.is_retail || isRetailOrg(org));
@@ -249,8 +252,7 @@ export function StyledInvoiceTemplate({ org, invoice, lines, fmt, type = "invoic
   const parsedBillTo = typeof rawBillTo === "string" ? (() => { try { return JSON.parse(rawBillTo); } catch { return null; } })() : rawBillTo;
   const clientName = (invoice?.metadata as any)?.client_name || (parsedBillTo && typeof parsedBillTo === "object" ? parsedBillTo.name : null) || (invoice.clients as any)?.display_name || (invoice.clients as any)?.company_name || (invoice.clients as any)?.name || (invoice as any)?.client_name || "";
   const clientPhone = (invoice?.metadata as any)?.client_mobile || (parsedBillTo && typeof parsedBillTo === "object" ? parsedBillTo.phone : null) || (invoice.clients as any)?.phone || (invoice.clients as any)?.mobile || "";
-  const clientGst = (invoice.clients as any)?.tax_number;
-  const number = type === "estimate" ? invoice.estimate_number : (type === "po" ? invoice.po_number : invoice.invoice_number);
+  const clientGst = resolvePartyGst(invoice, parsedBillTo);
   const balanceDue = type === "estimate" ? Number(invoice.total) : Number(invoice.balance_due ?? invoice.total);
   const snapshot = (invoice?.metadata as any) || {};
   const hasGst = snapshot.has_gst !== undefined
@@ -283,12 +285,18 @@ export function StyledInvoiceTemplate({ org, invoice, lines, fmt, type = "invoic
     } catch {}
   }
 
-  const rawShipTo = invoice?.shipping_address || ((invoice?.metadata as any)?.shipping_same_as_billing ? rawBillTo : (invoice?.clients as any)?.shipping_address);
+  const isShipSameAsBill = Boolean(snapshot.shipping_same_as_billing || org?.shipping_same_as_billing);
+  const rawShipTo = isShipSameAsBill ? rawBillTo : (invoice?.shipping_address || (invoice?.clients as any)?.shipping_address);
   const shipToAddressLines: string[] = [];
   let shipToName = "";
   let shipToPhone = "";
   let shipToGstin = "";
-  if (rawShipTo) {
+  if (isShipSameAsBill) {
+    shipToName = clientName;
+    shipToAddressLines.push(...billToAddressLines);
+    shipToPhone = clientPhone;
+    shipToGstin = clientGst;
+  } else if (rawShipTo) {
     try {
       const a = typeof rawShipTo === "string" ? JSON.parse(rawShipTo) : rawShipTo;
       if (typeof a === "string") {
@@ -304,16 +312,13 @@ export function StyledInvoiceTemplate({ org, invoice, lines, fmt, type = "invoic
       }
     } catch {}
   }
-  if (!shipToName && (invoice?.metadata as any)?.shipping_same_as_billing) {
-    shipToName = clientName;
-  }
 
   const thStyle = { background: "#f4f4f5", color: "#18181b", padding: "8px 10px", fontWeight: 600, borderBottom: "1px solid #e4e4e7", fontSize: 11, textAlign: "right" as const };
   const tdStyle = { padding: "8px 10px", borderBottom: "1px solid #f4f4f5", verticalAlign: "top", textAlign: "right" as const };
 
   return (
     <div
-      className="bg-white text-zinc-900"
+      className="invoice-printable bg-white text-zinc-900"
       style={{
         fontFamily: font,
         fontSize: 12,
@@ -321,13 +326,16 @@ export function StyledInvoiceTemplate({ org, invoice, lines, fmt, type = "invoic
         padding: "16px 24px",
         color: "#000",
         boxSizing: "border-box",
+        minHeight: "297mm",
+        display: "flex",
+        flexDirection: "column",
       }}
     >
       {/* Header */}
       <div style={{ display: "flex", justifyContent: "space-between", borderBottom: `2px solid ${accent}`, paddingBottom: 16, marginBottom: 14 }}>
         <div>
-          {showLogo && org?.logo_url && (
-            <img src={org.logo_url} alt={org.name} style={{ maxHeight: 48, maxWidth: 130, objectFit: "contain", marginBottom: 8 }} />
+          {logoUrl && (
+            <img src={logoUrl} alt={org?.name || "Logo"} style={{ maxHeight: 48, maxWidth: 130, objectFit: "contain", marginBottom: 8, display: "block" }} />
           )}
           <div style={{ fontWeight: 900, fontSize: getAdaptiveCompanyNameStyle(org?.name).fontSize, textTransform: "uppercase", letterSpacing: "-0.02em", color: accent, lineHeight: getAdaptiveCompanyNameStyle(org?.name).lineHeight }}>
             <div>{orgLine1}</div>
@@ -350,18 +358,24 @@ export function StyledInvoiceTemplate({ org, invoice, lines, fmt, type = "invoic
           </div>
           <div>
             <span style={{ fontSize: 11, color: "#71717a", marginRight: 8 }}>Date:</span>
-            <span style={{ fontWeight: 600 }}>{invoice.issue_date}</span>
+            <span style={{ fontWeight: 600 }}>{formattedDate || "-"}</span>
           </div>
-          {type === "invoice" && invoice.due_date && !isRetailDoc && !(invoice.metadata as any)?.hide_due_date && (invoice.metadata as any)?.payment_terms !== 0 && (
+          {(type === "invoice" || type === "bill") && formattedDueDate && !isRetailDoc && !hideDueDate && (
             <div>
               <span style={{ fontSize: 11, color: "#71717a", marginRight: 8 }}>Due Date:</span>
-              <span style={{ fontWeight: 600 }}>{invoice.due_date}</span>
+              <span style={{ fontWeight: 600 }}>{formattedDueDate}</span>
             </div>
           )}
-          {type === "estimate" && invoice.expiry_date && (
+          {type === "estimate" && formattedDueDate && (
             <div>
               <span style={{ fontSize: 11, color: "#71717a", marginRight: 8 }}>Valid Till:</span>
-              <span style={{ fontWeight: 600 }}>{invoice.expiry_date}</span>
+              <span style={{ fontWeight: 600 }}>{formattedDueDate}</span>
+            </div>
+          )}
+          {type === "po" && formattedDueDate && !hideDueDate && (
+            <div>
+              <span style={{ fontSize: 11, color: "#71717a", marginRight: 8 }}>Delivery Date:</span>
+              <span style={{ fontWeight: 600 }}>{formattedDueDate}</span>
             </div>
           )}
           {invoice.reference_number && (
@@ -471,7 +485,8 @@ export function StyledInvoiceTemplate({ org, invoice, lines, fmt, type = "invoic
         </thead>
         <tbody>
           {lines.map((line, idx) => {
-            const dRatio = invoice?.subtotal > 0 && invoice?.discount > 0 ? (Number(invoice.discount) / Number(invoice.subtotal)) : 0;
+            const effectiveDisc = Number(invoice?.total_discount ?? (invoice?.discount_type === "percentage" ? (Number(invoice?.subtotal || 0) * Number(invoice?.discount || 0)) / 100 : invoice?.discount) ?? 0);
+            const dRatio = invoice?.subtotal > 0 && effectiveDisc > 0 ? Math.min(1, effectiveDisc / Number(invoice.subtotal)) : 0;
             const { qty, rate, taxableAmt, taxRate, taxAmt, lineTotal } = computeLineFinancials(line, dRatio);
             const itemName = line.name || line.items?.name || line.item?.name || line.item_name || (line.description ? String(line.description).split("\n")[0] : "") || "Item";
             const itemDesc = (line.name || line.items?.name || line.item?.name || line.item_name)
@@ -552,14 +567,14 @@ export function StyledInvoiceTemplate({ org, invoice, lines, fmt, type = "invoic
               )}
 
               {(() => {
-                const invoiceBank = invoice?.bank_details;
-                const isBankDisabled = !showBank || (invoiceBank && invoiceBank.enabled === false);
-            const bankAccName = invoiceBank?.bank_account_name || (!isBankDisabled ? (org?.bank_account_name || org?.name) : null);
-            const bankName = invoiceBank?.bank_name || (!isBankDisabled ? org?.bank_name : null);
-            const bankAccNum = invoiceBank?.bank_account_number || (!isBankDisabled ? org?.bank_account_number : null);
-            const bankIfsc = invoiceBank?.bank_ifsc || (!isBankDisabled ? org?.bank_ifsc : null);
-            const bankBranch = invoiceBank?.bank_branch || (!isBankDisabled ? org?.bank_branch : null);
-            const hasBankDetails = !isBankDisabled && Boolean(bankName || bankAccNum || bankIfsc);
+                const resolvedBank = resolveInvoiceBankDetails(org, invoice);
+                const isBankDisabled = !showBank || !resolvedBank.showBank;
+                const bankAccName = resolvedBank.bankAccountName;
+                const bankName = resolvedBank.bankName;
+                const bankAccNum = resolvedBank.bankAccountNumber;
+                const bankIfsc = resolvedBank.bankIfsc;
+                const bankBranch = resolvedBank.bankBranch;
+                const hasBankDetails = !isBankDisabled && Boolean(bankName || bankAccNum || bankIfsc);
 
             if (type === "po" || !hasBankDetails) return null;
             return (
@@ -576,20 +591,16 @@ export function StyledInvoiceTemplate({ org, invoice, lines, fmt, type = "invoic
             );
           })()}
           
-          {type !== "po" && showBank && org?.qr_code_enabled && (
+          {qrDetails.showQr && (
             <div style={{ display: "inline-flex", alignItems: "center", gap: 12, padding: 12, border: "1px dashed #d4d4d8", borderRadius: 6 }}>
               <QRCodeSVG
-                value={
-                  org?.upi_id
-                    ? `upi://pay?pa=${org.upi_id}&pn=${encodeURIComponent(org.name || "")}&am=${balanceDue.toFixed(2)}&cu=${invoice.currency_code || "INR"}&tn=${encodeURIComponent(`Payment for ${number}`)}`
-                    : `${window.location.origin}/portal/invoice/${invoice.id}`
-                }
+                value={qrDetails.qrValue}
                 size={80}
                 level="M"
               />
               <div style={{ fontSize: 11 }}>
-                <div style={{ fontWeight: 600, marginBottom: 2 }}>{org?.upi_id ? "Scan to Pay" : "Scan to View"}</div>
-                {org?.upi_id && <div>UPI: <b>{org.upi_id}</b></div>}
+                <div style={{ fontWeight: 600, marginBottom: 2 }}>{qrDetails.label}</div>
+                {qrDetails.upiId && <div>UPI: <b>{qrDetails.upiId}</b></div>}
               </div>
             </div>
           )}
@@ -616,22 +627,19 @@ export function StyledInvoiceTemplate({ org, invoice, lines, fmt, type = "invoic
       {/* Authorized Signature */}
       <div style={{ marginTop: 40, display: "flex", justifyContent: "flex-end" }}>
         <div style={{ textAlign: "center", width: 200 }}>
-          <div style={{ height: 60, borderBottom: "1px solid #d4d4d8", marginBottom: 8 }}></div>
-          
-          {showSignature && org?.address?.signature_type && org?.address?.signature_type !== 'none' && (
-            <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'flex-end', height: 40, marginTop: -40, position: 'relative', zIndex: 10 }}>
-              {org.address.signature_type === 'image' && org.address.signature_image_url ? (
-                <img src={org.address.signature_image_url} alt="Signature" style={{ maxHeight: 60, mixBlendMode: 'multiply', objectFit: 'contain' }} />
-              ) : org.address.signature_type === 'font' && org.address.signature_name ? (
-                <div style={{ fontFamily: org.address.signature_font || 'Caveat', fontSize: 32, lineHeight: 1, color: '#1e293b' }}>
-                  {org.address.signature_name}
-                </div>
-              ) : null}
-            </div>
-          )}
+          <div style={{ minHeight: 52, display: "flex", alignItems: "flex-end", justifyContent: "center", borderBottom: "1px solid #d4d4d8", paddingBottom: 4, marginBottom: 6 }}>
+            <OrgSignatureVisual org={org} showSignature={showSignature} maxHeight={48} fontSize={28} />
+          </div>
           <div style={{ fontSize: 11, fontWeight: 600 }}>Authorized Signature</div>
           <div style={{ fontSize: 10, color: "#71717a", marginTop: 2 }}>{org?.name}</div>
         </div>
+      </div>
+
+      <div style={{ marginTop: "auto", paddingTop: 16 }}>
+        <div style={{ textAlign: "center", fontSize: 11, fontWeight: 700, color: accent, marginBottom: 4 }}>
+          Thank you for your business!
+        </div>
+        <PoweredByAassay />
       </div>
     </div>
   );

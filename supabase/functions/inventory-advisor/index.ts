@@ -53,23 +53,27 @@ Deno.serve(async (req) => {
     const sys = `You are an inventory advisor for a small business. Analyze stock levels and give practical monthly purchasing guidance in ${language || 'Hinglish (mix of Hindi and English in Roman script)'}. Be concise, friendly, action-oriented. Use bullet points and emojis. Group as: 🔴 Urgent Restock, 🟡 Restock Soon, 🟢 Healthy Stock, 🛑 Reduce Buying (overstocked). For each item suggest approx monthly buy quantity. Currency: ${currency || 'INR'}. Low-stock threshold: ${threshold}.`;
     const user = `Here is the current inventory (JSON):\n${JSON.stringify(itemList, null, 2)}\n\nGive me month-wise purchasing advice: kaun sa item kitna kharidna chahiye, kaun sa kam kharide. Keep it under 400 words. Use markdown.`;
 
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${GEMINI_API_KEY}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: sys }] },
-          contents: [{ role: 'user', parts: [{ text: user }] }],
-          generationConfig: { temperature: 0.7, maxOutputTokens: 1024 },
-        }),
-      }
-    );
+    let res: Response | null = null;
+    for (const model of ['gemini-flash-latest', 'gemini-flash-lite-latest', 'gemini-3-flash-preview', 'gemini-3.1-flash-lite']) {
+      res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${GEMINI_API_KEY}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: sys }] },
+            contents: [{ role: 'user', parts: [{ text: user }] }],
+            generationConfig: { temperature: 0.7, maxOutputTokens: 1024 },
+          }),
+        }
+      );
+      if (res.ok || (res.status !== 503 && res.status !== 404)) break;
+    }
 
-    if (!res.ok) {
-      const txt = await res.text();
-      if (res.status === 429) return new Response(JSON.stringify({ error: 'Gemini rate limit. Try again shortly.' }), { status: 429, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
-      throw new Error(`Gemini API ${res.status}: ${txt}`);
+    if (!res || !res.ok) {
+      const txt = res ? await res.text() : 'No response';
+      if (res?.status === 429) return new Response(JSON.stringify({ error: 'Gemini rate limit. Try again shortly.' }), { status: 429, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+      throw new Error(`Gemini API ${res?.status ?? 500}: ${txt}`);
     }
 
     const data = await res.json();

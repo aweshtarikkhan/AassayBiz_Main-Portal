@@ -1,5 +1,6 @@
 import React from "react";
-import { OrgSignatureVisual, resolveOrgLogoUrl } from "./OrgBrandingHelpers";
+import { QRCodeSVG } from "qrcode.react";
+import { OrgSignatureVisual, resolveOrgLogoUrl, resolveDocumentMeta, resolvePaymentQrDetails, resolvePartyGst, resolveInvoiceBankDetails, PoweredByAassay } from "./OrgBrandingHelpers";
 import { numberToWords } from "@/lib/number-to-words";
 import { getAdaptiveCompanyNameStyle } from "@/lib/document-templates";
 import { computeDocumentTotals } from "@/lib/invoiceCalculations";
@@ -35,20 +36,28 @@ export function CorporateMaroonInvoiceTemplate({
     ? Boolean(snapshot.has_gst)
     : Boolean((org?.gst_number || org?.tax_number)?.trim() && org?.gst_enabled !== false);
 
-  const rawBillToObj = invoice?.billing_address || (invoice?.clients as any)?.billing_address;
+  const rawBillToObj = invoice?.billing_address || (invoice?.clients as any)?.billing_address || (invoice?.vendors as any)?.billing_address;
   const parsedBillTo = typeof rawBillToObj === "string" ? (() => { try { return JSON.parse(rawBillToObj); } catch { return null; } })() : rawBillToObj;
 
   const rawShippingObj = invoice?.shipping_address || (invoice?.clients as any)?.shipping_address;
   const parsedShipping = typeof rawShippingObj === "string" ? (() => { try { return JSON.parse(rawShippingObj); } catch { return null; } })() : rawShippingObj;
 
-  const rawClientName = (invoice?.metadata as any)?.client_name || (parsedBillTo && typeof parsedBillTo === "object" ? parsedBillTo.name : null) || (invoice.clients as any)?.display_name || (invoice.clients as any)?.company_name || (invoice.vendors as any)?.name || (invoice as any)?.client_name || "";
+  const partyObj = (invoice.clients as any) || (invoice.vendors as any) || {};
+  const rawClientName = (invoice?.metadata as any)?.client_name || (parsedBillTo && typeof parsedBillTo === "object" ? parsedBillTo.name : null) || partyObj?.display_name || partyObj?.company_name || partyObj?.name || (invoice as any)?.client_name || "";
   const clientName = (rawClientName === "Walk-in Customer") ? "" : rawClientName;
 
-  const clientAddress = (parsedBillTo && typeof parsedBillTo === "object" ? [parsedBillTo.street, parsedBillTo.city, parsedBillTo.state, parsedBillTo.zip].filter(Boolean).join(", ") : null) || (invoice.clients as any)?.address || "";
-  const shippingAddress = (parsedShipping && typeof parsedShipping === "object" ? [parsedShipping.street, parsedShipping.city, parsedShipping.state, parsedShipping.zip].filter(Boolean).join(", ") : null) || (invoice.clients as any)?.shipping_address || clientAddress;
+  const isShipSameAsBill = Boolean(snapshot.shipping_same_as_billing || org?.shipping_same_as_billing);
+  const clientAddress = (parsedBillTo && typeof parsedBillTo === "object" ? [parsedBillTo.street, parsedBillTo.city, parsedBillTo.state, parsedBillTo.zip].filter(Boolean).join(", ") : null) || partyObj?.address || "";
+  const shipObj = isShipSameAsBill ? parsedBillTo : parsedShipping;
+  const shippingAddress = isShipSameAsBill
+    ? clientAddress
+    : ((shipObj && typeof shipObj === "object" ? [shipObj.street, shipObj.city, shipObj.state, shipObj.zip].filter(Boolean).join(", ") : null) || (typeof rawShippingObj === "string" && !rawShippingObj.trim().startsWith("{") ? rawShippingObj : "") || clientAddress);
 
-  const clientPhone = (invoice?.metadata as any)?.client_mobile || (parsedBillTo && typeof parsedBillTo === "object" ? parsedBillTo.phone : null) || (invoice.clients as any)?.phone || (invoice.vendors as any)?.phone || invoice.client_phone || "";
-  const clientGstin = (invoice.clients as any)?.gstin || (invoice.clients as any)?.tax_number || (invoice as any)?.client_gstin || "";
+  const clientPhone = (invoice?.metadata as any)?.client_mobile || (parsedBillTo && typeof parsedBillTo === "object" ? parsedBillTo.phone : null) || partyObj?.phone || partyObj?.mobile || invoice.client_phone || "";
+  const clientGstin = resolvePartyGst(invoice, parsedBillTo);
+  const shipToName = isShipSameAsBill ? clientName : ((shipObj && typeof shipObj === "object" ? shipObj.name : "") || clientName);
+  const shipToGstin = isShipSameAsBill ? clientGstin : ((shipObj && typeof shipObj === "object" ? (shipObj.gstin || shipObj.tax_number || shipObj.gst_number) : "") || "");
+  const shipToPhone = isShipSameAsBill ? clientPhone : ((shipObj && typeof shipObj === "object" ? (shipObj.phone || shipObj.contact) : "") || "");
 
   const extractCity = (addr: any) => {
     if (!addr) return "";
@@ -81,7 +90,9 @@ export function CorporateMaroonInvoiceTemplate({
   const ewayTransportMode = (invoice as any)?.eway_transport_mode || (invoice?.metadata as any)?.eway_transport_mode;
   const ewayDistance = (invoice as any)?.eway_distance_km || (invoice?.metadata as any)?.eway_distance_km;
 
-  const number = type === "estimate" ? invoice.estimate_number : (type === "po" ? invoice.po_number : (type === "bill" ? invoice.bill_number : invoice.invoice_number));
+  const { number, formattedDate, formattedDueDate, hideDueDate } = resolveDocumentMeta(invoice, type);
+  const logoUrl = resolveOrgLogoUrl(org, invoice);
+  const qrDetails = resolvePaymentQrDetails(org, invoice, type);
 
   const addressLines: string[] = [];
   if (org?.address) {
@@ -112,27 +123,19 @@ export function CorporateMaroonInvoiceTemplate({
 
   const titleText = type === "estimate" ? "QUOTATION" : type === "po" ? "PURCHASE ORDER" : type === "bill" ? "PURCHASE INVOICE" : (hasGst ? "TAX INVOICE" : "INVOICE");
 
-  const formatDate = (d: string | null | undefined) => {
-    if (!d) return "";
-    try {
-      return new Date(d).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
-    } catch {
-      return d;
-    }
-  };
+  const invoiceDate = formattedDate;
+  const dueDate = formattedDueDate;
 
-  const invoiceDate = formatDate(invoice.issue_date || invoice.created_at || new Date().toISOString());
-  const dueDate = formatDate(invoice.due_date);
-
-  // Bank details resolution
-  const invBank = invoice?.bank_details ? (typeof invoice.bank_details === "string" ? (() => { try { return JSON.parse(invoice.bank_details); } catch { return null; } })() : invoice.bank_details) : null;
-  const orgBank = org?.bank_details ? (typeof org.bank_details === "string" ? (() => { try { return JSON.parse(org.bank_details); } catch { return null; } })() : org.bank_details) : null;
-
-  const bankName = invBank?.bank_name || orgBank?.bank_name || org?.bank_name || org?.template_bank_name || "";
-  const accountName = invBank?.bank_account_name || invBank?.account_name || invBank?.account_holder_name || orgBank?.bank_account_name || orgBank?.account_name || org?.bank_account_name || org?.name || "";
-  const accNo = invBank?.bank_account_number || invBank?.account_number || invBank?.account_no || orgBank?.bank_account_number || orgBank?.account_no || orgBank?.acc_no || org?.bank_account_number || org?.bank_account_no || org?.bank_acc_number || org?.template_bank_account_no || "";
-  const ifsc = invBank?.bank_ifsc || invBank?.ifsc || orgBank?.bank_ifsc || orgBank?.ifsc || org?.bank_ifsc || org?.template_bank_ifsc || "";
-  const upiId = invBank?.bank_upi_id || invBank?.upi_id || orgBank?.upi_id || org?.upi_id || org?.template_upi_id || org?.upi_number || "";
+  // Bank details resolution (single source of truth)
+  const resolvedBank = resolveInvoiceBankDetails(org, invoice);
+  const showBank = resolvedBank.showBank;
+  const bankName = resolvedBank.bankName;
+  const accountName = resolvedBank.bankAccountName;
+  const accNo = resolvedBank.bankAccountNumber;
+  const ifsc = resolvedBank.bankIfsc;
+  const upiId = qrDetails.upiId;
+  const hasBankFields = Boolean(bankName || accNo || ifsc);
+  const showBankSection = type !== "po" && showBank && hasBankFields;
 
   // Amount in words
   const integerPart = Math.floor(grandTotal);
@@ -146,13 +149,13 @@ export function CorporateMaroonInvoiceTemplate({
   const companyStyle = getAdaptiveCompanyNameStyle(org?.name);
 
   return (
-    <div className="w-full max-w-[210mm] mx-auto bg-white text-[#222] p-8 font-sans text-[11px] leading-normal select-none shadow-sm print:border-none print:shadow-none print:p-0">
+    <div className="invoice-printable w-full max-w-[210mm] min-h-[297mm] flex flex-col mx-auto bg-white text-[#222] p-8 font-sans text-[11px] leading-normal select-none shadow-sm print:border-none print:shadow-none print:p-0">
       {/* Top Header */}
       <div className="flex justify-between items-start gap-4 mb-3">
         {/* Left: Organization Details */}
         <div className="flex-1 space-y-1">
-          {resolveOrgLogoUrl(org) && (
-            <img src={resolveOrgLogoUrl(org)!} alt={org?.name || "Logo"} className="h-12 max-w-[150px] object-contain mb-1.5" />
+          {logoUrl && (
+            <img src={logoUrl} alt={org?.name || "Logo"} className="h-12 max-w-[150px] object-contain mb-1.5" />
           )}
           <div className="text-[#6b1a1a] font-black text-2xl tracking-tight uppercase leading-none">
             {org?.name || "YOUR BUSINESS NAME"}
@@ -175,16 +178,16 @@ export function CorporateMaroonInvoiceTemplate({
           </div>
           <div className="text-[11px] font-medium text-[#222] space-y-0.5">
             <div className="flex justify-end gap-1">
-              <span className="text-[#555] min-w-[85px] text-left">Invoice No:</span>
+              <span className="text-[#555] min-w-[85px] text-left">{type === "estimate" ? "Quotation No:" : type === "po" ? "PO No:" : type === "bill" ? "Bill No:" : "Invoice No:"}</span>
               <span className="font-bold border-b border-dotted border-[#999] min-w-[100px] text-right">{number || "INV-001"}</span>
             </div>
             <div className="flex justify-end gap-1">
               <span className="text-[#555] min-w-[85px] text-left">Date:</span>
-              <span className="font-bold border-b border-dotted border-[#999] min-w-[100px] text-right">{invoiceDate}</span>
+              <span className="font-bold border-b border-dotted border-[#999] min-w-[100px] text-right">{invoiceDate || "-"}</span>
             </div>
             {dueDate && (
               <div className="flex justify-end gap-1">
-                <span className="text-[#555] min-w-[85px] text-left">Due Date:</span>
+                <span className="text-[#555] min-w-[85px] text-left">{type === "estimate" ? "Valid Till:" : "Due Date:"}</span>
                 <span className="font-bold border-b border-dotted border-[#999] min-w-[100px] text-right">{dueDate}</span>
               </div>
             )}
@@ -230,13 +233,31 @@ export function CorporateMaroonInvoiceTemplate({
 
         {/* Ship To */}
         <div className="space-y-1 pl-3 border-l border-[#d9cfb8]">
-          <div className="text-[#6b1a1a] font-black tracking-wider uppercase text-[10px]">SHIP TO (if different)</div>
+          <div className="text-[#6b1a1a] font-black tracking-wider uppercase text-[10px]">SHIP TO {isShipSameAsBill ? "" : "(if different)"}</div>
           <div className="space-y-0.5 text-[#222]">
+            {shipToName && (
+              <div className="flex items-baseline gap-1">
+                <span className="text-[#555] min-w-[55px]">Name:</span>
+                <span className="font-bold border-b border-dotted border-[#999] flex-1 pb-0.5 min-h-[16px]">{shipToName}</span>
+              </div>
+            )}
             <div className="flex items-baseline gap-1">
               <span className="text-[#555] min-w-[55px]">Address:</span>
               <span className="border-b border-dotted border-[#999] flex-1 pb-0.5 min-h-[16px]">{shippingAddress}</span>
             </div>
-            <div className="flex items-baseline gap-1 pt-1">
+            {(shipToGstin || shipToPhone) && (
+              <div className="flex items-baseline gap-2 pt-0.5">
+                <div className="flex-1 flex items-baseline gap-1">
+                  <span className="text-[#555] min-w-[45px]">GSTIN:</span>
+                  <span className="font-bold border-b border-dotted border-[#999] flex-1 pb-0.5 min-h-[16px]">{shipToGstin}</span>
+                </div>
+                <div className="flex-1 flex items-baseline gap-1">
+                  <span className="text-[#555] min-w-[45px]">Phone:</span>
+                  <span className="border-b border-dotted border-[#999] flex-1 pb-0.5 min-h-[16px]">{shipToPhone}</span>
+                </div>
+              </div>
+            )}
+            <div className="flex items-baseline gap-1 pt-0.5">
               <span className="text-[#555] min-w-[100px]">Place of Supply:</span>
               <span className="font-medium border-b border-dotted border-[#999] flex-1 pb-0.5 min-h-[16px]">{placeOfSupply}</span>
             </div>
@@ -279,10 +300,13 @@ export function CorporateMaroonInvoiceTemplate({
                 <tr key={idx} className="border-b border-[#d9cfb8] hover:bg-neutral-50/50">
                   <td className="py-2 px-2 text-center font-medium text-neutral-600 border-r border-[#d9cfb8]">{idx + 1}</td>
                   <td className="py-2 px-3 text-left font-medium text-[#222] border-r border-[#d9cfb8]">
-                    <div>{l.description || l.item_name || "Item"}</div>
+                    <div>{l.name || l.items?.name || l.item?.name || l.item_name || l.description || "Item"}</div>
+                    {l.name && l.description && l.description !== l.name && (
+                      <div className="text-[9px] text-neutral-500 whitespace-pre-wrap">{l.description}</div>
+                    )}
                     {l.batch_number && <div className="text-[9px] text-neutral-500 font-mono">Batch: {l.batch_number}</div>}
                   </td>
-                  <td className="py-2 px-2 text-center font-mono text-neutral-600 border-r border-[#d9cfb8]">{l.hsn || l.sac || "-"}</td>
+                  <td className="py-2 px-2 text-center font-mono text-neutral-600 border-r border-[#d9cfb8]">{l.hsn_code || l.hsn_sac || l.hsn || l.sac || l.items?.hsn_code || "-"}</td>
                   <td className="py-2 px-2 text-center font-semibold text-neutral-800 border-r border-[#d9cfb8]">{l.quantity} {l.unit || ""}</td>
                   <td className="py-2 px-2 text-right font-medium border-r border-[#d9cfb8]">{fmt(Number(l.rate || 0))}</td>
                   <td className="py-2 px-2 text-center font-medium border-r border-[#d9cfb8]">{lineGst}%</td>
@@ -298,16 +322,28 @@ export function CorporateMaroonInvoiceTemplate({
       <div className="grid grid-cols-2 gap-6 items-start mb-6">
         {/* Left: Payment Details & Words */}
         <div className="space-y-3">
-          <div className="border border-[#d9cfb8] p-3 rounded-sm space-y-1 text-[10.5px]">
-            <div className="font-bold text-[#222] uppercase tracking-wide text-[10px] mb-1">PAYMENT DETAILS</div>
-            <div className="space-y-0.5 text-[#333]">
-              <div className="flex gap-1"><span className="text-[#555] min-w-[70px]">Bank:</span><span className="font-medium">{bankName || "______________________"}</span></div>
-              <div className="flex gap-1"><span className="text-[#555] min-w-[70px]">A/c Name:</span><span className="font-medium">{accountName || "______________________"}</span></div>
-              <div className="flex gap-1"><span className="text-[#555] min-w-[70px]">A/c No:</span><span className="font-mono font-medium">{accNo || "______________________"}</span></div>
-              <div className="flex gap-1"><span className="text-[#555] min-w-[70px]">IFSC:</span><span className="font-mono font-medium">{ifsc || "______________________"}</span></div>
-              <div className="flex gap-1"><span className="text-[#555] min-w-[70px]">UPI ID:</span><span className="font-mono font-medium">{upiId || "______________________"}</span></div>
+          {(showBankSection || (type !== "po" && qrDetails.showQr)) && (
+            <div className="border border-[#d9cfb8] p-3 rounded-sm flex items-center justify-between gap-3 text-[10.5px]">
+              {showBankSection && (
+                <div className="space-y-1 flex-1 min-w-0">
+                  <div className="font-bold text-[#222] uppercase tracking-wide text-[10px] mb-1">PAYMENT DETAILS</div>
+                  <div className="space-y-0.5 text-[#333]">
+                    {bankName && <div className="flex gap-1"><span className="text-[#555] min-w-[70px]">Bank:</span><span className="font-medium">{bankName}</span></div>}
+                    {accountName && <div className="flex gap-1"><span className="text-[#555] min-w-[70px]">A/c Name:</span><span className="font-medium">{accountName}</span></div>}
+                    {accNo && <div className="flex gap-1"><span className="text-[#555] min-w-[70px]">A/c No:</span><span className="font-mono font-medium">{accNo}</span></div>}
+                    {ifsc && <div className="flex gap-1"><span className="text-[#555] min-w-[70px]">IFSC:</span><span className="font-mono font-medium">{ifsc}</span></div>}
+                    {upiId && <div className="flex gap-1"><span className="text-[#555] min-w-[70px]">UPI ID:</span><span className="font-mono font-medium">{upiId}</span></div>}
+                  </div>
+                </div>
+              )}
+              {qrDetails.showQr && (
+                <div className="flex flex-col items-center justify-center p-2 bg-[#fdf8ee] border border-[#d9cfb8] rounded-sm shrink-0">
+                  <QRCodeSVG value={qrDetails.qrValue} size={62} level="M" />
+                  <span className="text-[8.5px] font-bold text-[#6b1a1a] mt-1 tracking-tight">{qrDetails.label}</span>
+                </div>
+              )}
             </div>
-          </div>
+          )}
 
           <div className="text-[10px] text-[#333] space-y-0.5">
             <span className="font-bold text-[#222] block">Amount in words:</span>
@@ -441,9 +477,12 @@ export function CorporateMaroonInvoiceTemplate({
         </div>
       </div>
 
-      {/* Bottom Center Greeting */}
-      <div className="text-center text-[#6b1a1a] font-bold text-sm tracking-wide pt-2">
-        Thank you for your business!
+      {/* Bottom Center Greeting & Powered By */}
+      <div className="mt-auto pt-6">
+        <div className="text-center text-[#6b1a1a] font-bold text-sm tracking-wide">
+          Thank you for your business!
+        </div>
+        <PoweredByAassay />
       </div>
     </div>
   );

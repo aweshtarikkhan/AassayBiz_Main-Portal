@@ -1,4 +1,4 @@
-import { INDIAN_STATES } from "@/lib/constants";
+import { INDIAN_STATES, INDIAN_GST_SLABS } from "@/lib/constants";
 
 // GST Returns computation helpers (India)
 // Reference: GSTR-1 JSON schema v3 (offline tool)
@@ -630,8 +630,10 @@ export function calculateTaxBreakdown(
       if (line.tax_rate) {
         rate = Number(line.tax_rate);
       } else if (line.tax_id) {
+        const slab = INDIAN_GST_SLABS.find((s) => s.id === line.tax_id);
         const tax = taxRates.find((t: any) => t.id === line.tax_id);
-        if (tax) rate = Number(tax.rate);
+        if (slab) rate = Number(slab.rate);
+        else if (tax) rate = Number(tax.rate);
       } else if (line.amount || ((line as any).rate && (line as any).quantity)) {
         const lineQty = Number((line as any).quantity || 0);
         const lineRate = Number((line as any).rate || 0);

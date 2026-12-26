@@ -1,5 +1,6 @@
 import React from "react";
 import { resolveLineTaxRate } from "@/lib/invoiceCalculations";
+import { PoweredByAassay, resolvePartyGst } from "./OrgBrandingHelpers";
 
 interface PosCleanInvoiceTemplateProps {
   org: any;
@@ -25,11 +26,12 @@ export function PosCleanInvoiceTemplate({
 
   const referredBy = (invoice?.metadata as any)?.referred_by;
   const referredByLabel = (invoice?.metadata as any)?.referred_by_label || "Referred By";
-  const clientName = (invoice?.metadata as any)?.client_name || (parsedBillTo && typeof parsedBillTo === "object" ? parsedBillTo.name : null) || (invoice.clients as any)?.display_name || (invoice.clients as any)?.company_name || invoice.client_name || "Walk-in Customer";
-  const clientPhone = (invoice?.metadata as any)?.client_mobile || (invoice?.metadata as any)?.customer_phone || (invoice?.metadata as any)?.phone || (parsedBillTo && typeof parsedBillTo === "object" ? (parsedBillTo.phone || parsedBillTo.mobile) : null) || (invoice.clients as any)?.phone || invoice.client_phone || invoice.customer_phone || "";
+  const clientName = (invoice?.metadata as any)?.client_name || (parsedBillTo && typeof parsedBillTo === "object" ? parsedBillTo.name : null) || (invoice.clients as any)?.display_name || (invoice.clients as any)?.company_name || (invoice.vendors as any)?.display_name || (invoice.vendors as any)?.name || invoice.client_name || "Walk-in Customer";
+  const clientPhone = (invoice?.metadata as any)?.client_mobile || (invoice?.metadata as any)?.customer_phone || (invoice?.metadata as any)?.phone || (parsedBillTo && typeof parsedBillTo === "object" ? (parsedBillTo.phone || parsedBillTo.mobile) : null) || (invoice.clients as any)?.phone || (invoice.vendors as any)?.phone || invoice.client_phone || invoice.customer_phone || "";
+  const clientGst = resolvePartyGst(invoice, parsedBillTo);
 
   const number = type === "estimate" ? invoice.estimate_number : (type === "po" ? invoice.po_number : (type === "bill" ? invoice.bill_number : invoice.invoice_number));
-  const typeLabel = type === "estimate" ? "Estimate" : (type === "po" ? "PO" : (type === "bill" ? "Bill" : "Invoice"));
+  const typeLabel = type === "estimate" ? "Quotation" : (type === "po" ? "PO" : (type === "bill" ? "Bill" : "Invoice"));
 
   const addressLines: string[] = [];
   if (org?.address) {
@@ -189,6 +191,11 @@ export function PosCleanInvoiceTemplate({
           </div>
         )}
       </div>
+      {clientGst && (
+        <div className="text-[10.5px] font-bold pb-1 overflow-visible">
+          GSTIN : <span className="font-semibold">{clientGst}</span>
+        </div>
+      )}
       {referredBy && (
         <div className="flex justify-between items-baseline text-[10.5px] font-bold pb-1 overflow-visible">
           <div className="whitespace-nowrap overflow-visible pr-2" style={{ lineHeight: "1.5" }}>
@@ -331,6 +338,7 @@ export function PosCleanInvoiceTemplate({
       <div className="text-center text-[10px] text-zinc-600 mt-1">
         Thank you for shopping with us!
       </div>
+      <PoweredByAassay compact />
     </div>
   );
 }

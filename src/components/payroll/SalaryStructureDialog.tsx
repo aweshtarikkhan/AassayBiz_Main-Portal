@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import { addMonths, format, parseISO } from "date-fns";
 import { supabase } from "@/integrations/supabase/client";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -19,6 +20,8 @@ import {
   parseEmployeeSalaryStructure,
   getTotalAdvanceAmount,
   getMonthlyAdvanceDeduction,
+  getUpcomingMonthKeys,
+  formatMonthKeyLabel,
 } from "@/lib/salary-calculator";
 import { Calculator, Sparkles, CheckCircle2, IndianRupee, ShieldCheck, Wallet, Clock, PenLine, Trash2, Plus } from "lucide-react";
 import { PayrollSignatureDialog } from "./PayrollSignatureDialog";
@@ -47,6 +50,9 @@ export function SalaryStructureDialog({
   const [newAdvAmount, setNewAdvAmount] = useState<string>("");
   const [newAdvDate, setNewAdvDate] = useState<string>(() => new Date().toISOString().slice(0, 10));
   const [newAdvNote, setNewAdvNote] = useState<string>("");
+  const [divideMonthsInput, setDivideMonthsInput] = useState<string>("2");
+  const [customScheduleMonths, setCustomScheduleMonths] = useState<string[]>([]);
+  const [customScheduleInputs, setCustomScheduleInputs] = useState<Record<string, string>>({});
   const isWager = employee?.wage_type === "daily" || employee?.wage_type === "hourly";
   const isDailyWager = employee?.wage_type === "daily";
 
@@ -75,6 +81,24 @@ export function SalaryStructureDialog({
       } else {
         setForm(parsed);
       }
+      const divMonths = Math.max(1, Number(parsed.advance_divide_months) || 2);
+      setDivideMonthsInput(String(divMonths));
+      const baseMonth = format(new Date(), "yyyy-MM");
+      const defaultMonths = getUpcomingMonthKeys(baseMonth, 3);
+      const savedSched =
+        parsed.advance_custom_schedule && typeof parsed.advance_custom_schedule === "object"
+          ? parsed.advance_custom_schedule
+          : {};
+      const mergedMonths = Array.from(
+        new Set([...defaultMonths, ...Object.keys(savedSched).filter((k) => /^\d{4}-\d{2}$/.test(k))])
+      ).sort();
+      setCustomScheduleMonths(mergedMonths);
+      const schedInputs: Record<string, string> = {};
+      mergedMonths.forEach((m) => {
+        const val = Number(savedSched[m]);
+        schedInputs[m] = val > 0 ? String(val) : "";
+      });
+      setCustomScheduleInputs(schedInputs);
     }
   }, [open, employee]);
 
@@ -204,6 +228,13 @@ export function SalaryStructureDialog({
         ? +(Number(wagerRate || 0) * 26).toFixed(2)
         : +(Number(wagerRate || 0) * 208).toFixed(2);
 
+      const parsedDivMonths = Math.max(1, Math.min(60, parseInt(divideMonthsInput, 10) || form.advance_divide_months || 1));
+      const cleanCustomSchedule: Record<string, number> = {};
+      customScheduleMonths.forEach((mKey) => {
+        const amt = Number(customScheduleInputs[mKey]);
+        if (amt > 0) cleanCustomSchedule[mKey] = +amt.toFixed(2);
+      });
+
       const payloadStruct = isWager
         ? {
             ...form,
@@ -218,9 +249,14 @@ export function SalaryStructureDialog({
             other_deductions: 0,
             advance_entries: Array.isArray(form.advance_entries) ? form.advance_entries : [],
             advance_deduction_mode: form.advance_deduction_mode || "full_this_month",
-            advance_divide_months: Math.max(1, Number(form.advance_divide_months) || 2),
+            advance_divide_months: parsedDivMonths,
+            advance_custom_schedule: cleanCustomSchedule,
           }
-        : form;
+        : {
+            ...form,
+            advance_divide_months: parsedDivMonths,
+            advance_custom_schedule: cleanCustomSchedule,
+          };
 
       const updatePayload: any = {
         basic_percent: form.basic_percent || 50,
@@ -945,8 +981,8 @@ export function SalaryStructureDialog({
                     </Badge>
                   </div>
 
-                  {/* Deduction Mode Toggle: Full in This Month vs Divide Monthly */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {/* Deduction Mode Toggle: Full in This Month vs Divide Monthly vs Custom Schedule */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                     <button
                       type="button"
                       onClick={() => handleFieldChange("advance_deduction_mode", "full_this_month")}
@@ -956,9 +992,9 @@ export function SalaryStructureDialog({
                           : "border-slate-200 bg-white dark:bg-slate-900 hover:border-slate-300"
                       }`}
                     >
-                      <div className="text-xs font-bold text-foreground">Deduct Full in This Month</div>
+                      <div className="text-xs font-bold text-foreground">Full This Month</div>
                       <div className="text-[11px] text-muted-foreground mt-0.5">
-                        100% ({formatCurrency(totalAdvanceAmount, currency)}) deducted in current month
+                        100% ({formatCurrency(totalAdvanceAmount, currency)}) in current month
                       </div>
                     </button>
 
@@ -968,6 +1004,7 @@ export function SalaryStructureDialog({
                         handleFieldChange("advance_deduction_mode", "monthly_divide");
                         if (!form.advance_divide_months || form.advance_divide_months < 2) {
                           handleFieldChange("advance_divide_months", 2);
+                          setDivideMonthsInput("2");
                         }
                       }}
                       className={`p-3 rounded-lg border text-left transition-all cursor-pointer ${
@@ -976,9 +1013,29 @@ export function SalaryStructureDialog({
                           : "border-slate-200 bg-white dark:bg-slate-900 hover:border-slate-300"
                       }`}
                     >
-                      <div className="text-xs font-bold text-foreground">Divide Monthly (Installments)</div>
+                      <div className="text-xs font-bold text-foreground">Divide Monthly</div>
                       <div className="text-[11px] text-muted-foreground mt-0.5">
-                        Split across months ({formatCurrency(estAdvanceDed, currency)} / month)
+                        Equal split ({formatCurrency(estAdvanceDed, currency)} / mo)
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleFieldChange("advance_deduction_mode", "custom_schedule");
+                        if (customScheduleMonths.length === 0) {
+                          setCustomScheduleMonths(getUpcomingMonthKeys(format(new Date(), "yyyy-MM"), 3));
+                        }
+                      }}
+                      className={`p-3 rounded-lg border text-left transition-all cursor-pointer ${
+                        form.advance_deduction_mode === "custom_schedule"
+                          ? "border-blue-600 bg-blue-50/80 dark:bg-blue-950/40 ring-1 ring-blue-600"
+                          : "border-slate-200 bg-white dark:bg-slate-900 hover:border-slate-300"
+                      }`}
+                    >
+                      <div className="text-xs font-bold text-foreground">Custom Schedule</div>
+                      <div className="text-[11px] text-muted-foreground mt-0.5">
+                        Set exact ₹ per month
                       </div>
                     </button>
                   </div>
@@ -991,14 +1048,147 @@ export function SalaryStructureDialog({
                         min={1}
                         max={60}
                         className="h-8 w-24 text-xs font-bold"
-                        value={form.advance_divide_months || 2}
-                        onChange={(e) => handleFieldChange("advance_divide_months", Math.max(1, Number(e.target.value) || 1))}
+                        value={divideMonthsInput}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          if (raw === "" || /^\d+$/.test(raw)) {
+                            setDivideMonthsInput(raw);
+                            const parsed = parseInt(raw, 10);
+                            if (parsed >= 1) {
+                              handleFieldChange("advance_divide_months", Math.min(60, parsed));
+                            }
+                          }
+                        }}
+                        onBlur={() => {
+                          const parsed = parseInt(divideMonthsInput, 10);
+                          const clamped = Math.max(1, Math.min(60, isNaN(parsed) ? 1 : parsed));
+                          setDivideMonthsInput(String(clamped));
+                          handleFieldChange("advance_divide_months", clamped);
+                        }}
                       />
                       <span className="text-xs text-blue-700 font-semibold">
                         Monthly Deduction: {formatCurrency(estAdvanceDed, currency)} / mo
                       </span>
                     </div>
                   )}
+
+                  {form.advance_deduction_mode === "custom_schedule" && (() => {
+                    const currentMonthKey = format(new Date(), "yyyy-MM");
+                    const nextMonthKey = format(addMonths(parseISO(`${currentMonthKey}-01`), 1), "yyyy-MM");
+                    const scheduledTotal = customScheduleMonths.reduce(
+                      (sum, mKey) => sum + Math.max(0, Number(customScheduleInputs[mKey]) || 0),
+                      0
+                    );
+                    const remainingUnscheduled = +(totalAdvanceAmount - scheduledTotal).toFixed(2);
+                    return (
+                      <div className="p-3 rounded-lg bg-white dark:bg-slate-900 border border-blue-200 space-y-2.5">
+                        <div className="flex items-center justify-between">
+                          <Label className="text-xs font-semibold">Month-wise Deduction Plan (₹)</Label>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="h-7 text-[11px] px-2"
+                            onClick={() => {
+                              const last = customScheduleMonths[customScheduleMonths.length - 1] || currentMonthKey;
+                              const nxt = format(addMonths(parseISO(`${last}-01`), 1), "yyyy-MM");
+                              if (!customScheduleMonths.includes(nxt)) {
+                                setCustomScheduleMonths((prev) => [...prev, nxt]);
+                              }
+                            }}
+                          >
+                            + Add Next Month
+                          </Button>
+                        </div>
+
+                        <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                          {customScheduleMonths.map((mKey, idx) => (
+                            <div key={mKey} className="flex items-center gap-2 bg-slate-50 dark:bg-slate-800/50 px-2.5 py-1.5 rounded-md border">
+                              <div className="flex-1 min-w-0 flex items-center gap-1.5">
+                                <span className="text-xs font-semibold">{formatMonthKeyLabel(mKey)}</span>
+                                {mKey === currentMonthKey && (
+                                  <Badge variant="secondary" className="text-[10px] px-1.5 py-0 h-4 bg-blue-100 text-blue-700">
+                                    This Month
+                                  </Badge>
+                                )}
+                                {mKey === nextMonthKey && (
+                                  <Badge variant="secondary" className="text-[10px] px-1.5 py-0 h-4 bg-amber-100 text-amber-800">
+                                    Next Month
+                                  </Badge>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-1">
+                                <span className="text-xs text-muted-foreground">₹</span>
+                                <Input
+                                  type="number"
+                                  min={0}
+                                  placeholder="0"
+                                  className="h-7 w-28 text-xs font-semibold text-right bg-white dark:bg-slate-900"
+                                  value={customScheduleInputs[mKey] ?? ""}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    const nextInputs = { ...customScheduleInputs, [mKey]: val };
+                                    setCustomScheduleInputs(nextInputs);
+                                    const cleanSched: Record<string, number> = {};
+                                    Object.entries(nextInputs).forEach(([k, v]) => {
+                                      const n = Number(v);
+                                      if (n > 0) cleanSched[k] = +n.toFixed(2);
+                                    });
+                                    handleFieldChange("advance_custom_schedule", cleanSched);
+                                  }}
+                                />
+                              </div>
+                              {idx >= 2 ? (
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon"
+                                  className="h-6 w-6 text-slate-400 hover:text-red-600 shrink-0"
+                                  onClick={() => {
+                                    setCustomScheduleMonths((prev) => prev.filter((k) => k !== mKey));
+                                    const nextInputs = { ...customScheduleInputs };
+                                    delete nextInputs[mKey];
+                                    setCustomScheduleInputs(nextInputs);
+                                    const cleanSched: Record<string, number> = {};
+                                    Object.entries(nextInputs).forEach(([k, v]) => {
+                                      const n = Number(v);
+                                      if (n > 0) cleanSched[k] = +n.toFixed(2);
+                                    });
+                                    handleFieldChange("advance_custom_schedule", cleanSched);
+                                  }}
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </Button>
+                              ) : (
+                                <div className="w-6 shrink-0" />
+                              )}
+                            </div>
+                          ))}
+                        </div>
+
+                        <div className="flex items-center justify-between text-[11px] pt-1 border-t">
+                          <span className="text-muted-foreground">
+                            Scheduled: <strong className="text-foreground">{formatCurrency(scheduledTotal, currency)}</strong>
+                          </span>
+                          <span
+                            className={
+                              remainingUnscheduled < 0
+                                ? "font-semibold text-red-600"
+                                : remainingUnscheduled === 0
+                                ? "font-semibold text-emerald-700"
+                                : "font-semibold text-amber-700"
+                            }
+                          >
+                            {remainingUnscheduled < 0
+                              ? `Exceeds by ${formatCurrency(Math.abs(remainingUnscheduled), currency)}`
+                              : remainingUnscheduled === 0
+                              ? "Fully scheduled"
+                              : `Remaining: ${formatCurrency(remainingUnscheduled, currency)}`}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   {/* Existing Advance Entries */}
                   {Array.isArray(form.advance_entries) && form.advance_entries.length > 0 && (
@@ -1184,7 +1374,7 @@ export function SalaryStructureDialog({
                       {estAdvanceDed > 0 && (
                         <div className="flex justify-between py-1 border-t text-rose-600 dark:text-rose-400">
                           <span>
-                            Advance Deduction{form.advance_deduction_mode === "monthly_divide" ? ` (÷${form.advance_divide_months || 2}m)` : " (Full)"}:
+                            Advance Deduction{form.advance_deduction_mode === "monthly_divide" ? ` (÷${form.advance_divide_months || 2}m)` : form.advance_deduction_mode === "custom_schedule" ? " (Custom)" : " (Full)"}:
                           </span>
                           <span className="font-bold">- {formatCurrency(estAdvanceDed, currency)}</span>
                         </div>
@@ -1303,7 +1493,7 @@ export function SalaryStructureDialog({
                     {estAdvanceDed > 0 && (
                       <div className="flex justify-between text-rose-600">
                         <span>
-                          • Advance{form.advance_deduction_mode === "monthly_divide" ? ` (÷${form.advance_divide_months || 2}m)` : " (Full)"}:
+                          • Advance{form.advance_deduction_mode === "monthly_divide" ? ` (÷${form.advance_divide_months || 2}m)` : form.advance_deduction_mode === "custom_schedule" ? " (Custom)" : " (Full)"}:
                         </span>{" "}
                         <span>- {formatCurrency(estAdvanceDed, currency)}</span>
                       </div>

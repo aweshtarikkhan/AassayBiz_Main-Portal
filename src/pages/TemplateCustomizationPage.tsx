@@ -15,7 +15,7 @@ import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useToast } from "@/hooks/use-toast";
 import { Upload, Check, FileText, Palette, ArrowLeft } from "lucide-react";
-import { PAPER_SIZES } from "@/lib/document-templates";
+import { PAPER_SIZES, getCompatibleTemplatesForOrg } from "@/lib/document-templates";
 import { isRetailOrg } from "@/lib/business-category";
 
 const TEMPLATE_STYLES = [
@@ -140,38 +140,22 @@ export default function TemplateCustomizationPage() {
   const [uploading, setUploading] = useState(false);
   const isRetail = isRetailOrg(org);
 
-  const visibleStyles = TEMPLATE_STYLES.filter((tpl) => {
-    if (paperSize === "a5") {
-      if (isRetail) return tpl.id === "retail_a5" || tpl.id === "retail_classic";
-      return tpl.id === "industry_a5_modern" || tpl.id === "industry_a5_classic";
-    }
-    if (paperSize === "pos80") return tpl.id === "pos_clean" || tpl.id === "pos_detailed";
-    if (isRetail) return tpl.id === "retail_a5" || tpl.id === "retail_classic" || tpl.id === "pos_clean" || tpl.id === "pos_detailed";
-    return tpl.id !== "retail_a5" && tpl.id !== "retail_classic" && tpl.id !== "industry_a5_modern" && tpl.id !== "industry_a5_classic" && tpl.id !== "pos_clean" && tpl.id !== "pos_detailed";
-  });
+  const visibleStyles = getCompatibleTemplatesForOrg(TEMPLATE_STYLES, paperSize, isRetail);
 
   const handleSelectStyle = (tplId: string) => {
     setStyle(tplId);
     if (tplId === "retail_a5" || tplId === "retail_classic" || tplId === "industry_a5_modern" || tplId === "industry_a5_classic") setPaperSize("a5");
+    if (tplId === "industry_a6_monochrome" || tplId === "industry_a6_slant" || tplId === "industry_a6_geometric") setPaperSize("a6");
     if (tplId === "pos_clean" || tplId === "pos_detailed") setPaperSize("pos80");
   };
 
   const handlePaperSizeChange = (sizeId: string) => {
     setPaperSize(sizeId);
-    if (sizeId === "a5") {
-      if (isRetail) {
-        setStyle("retail_a5");
-      } else {
-        if (style !== "industry_a5_modern" && style !== "industry_a5_classic") {
-          setStyle("industry_a5_modern");
-        }
-      }
-    }
-    if (sizeId === "pos80" && style !== "pos_clean" && style !== "pos_detailed") {
-      setStyle("pos_clean");
+    const compatible = getCompatibleTemplatesForOrg(TEMPLATE_STYLES, sizeId, isRetail);
+    if (compatible.length > 0 && !compatible.some((t) => t.id === style)) {
+      setStyle(compatible[0].id);
     }
   };
-
   useEffect(() => {
     if (!org) return;
     setStyle((org as any).template_style || "standard_gst");

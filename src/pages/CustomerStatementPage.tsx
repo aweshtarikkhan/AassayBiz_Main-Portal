@@ -18,7 +18,7 @@ import { Printer, Download, ArrowLeft, IndianRupee, FileText, CheckCircle2, Aler
 import { format, subMonths, startOfMonth, endOfMonth } from "date-fns";
 import { getDocumentPreviewClass, getPrintPageCSS } from "@/lib/document-templates";
 import { isAdvanceAdjustmentPayment } from "@/lib/utils";
-import html2canvas from "html2canvas";
+import { captureElementToCanvas } from "@/lib/pdfUtils";
 import { jsPDF } from "jspdf";
 
 interface TransactionLine {
@@ -163,7 +163,7 @@ export default function CustomerStatementPage() {
       a4: [210, 297], letter: [215.9, 279.4], legal: [215.9, 355.6],
     };
     const [pW, pH] = paperSizes[org?.template_paper_size || "a4"] || paperSizes.a4;
-    const canvas = await html2canvas(statementRef.current, { scale: 2, useCORS: true, logging: false });
+    const canvas = await captureElementToCanvas(statementRef.current, { scale: 2, useCORS: true, logging: false });
     const imgData = canvas.toDataURL("image/png");
     const imgWidth = pW;
     const imgHeight = (canvas.height * imgWidth) / canvas.width;

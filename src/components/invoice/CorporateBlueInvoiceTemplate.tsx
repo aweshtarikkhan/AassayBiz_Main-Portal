@@ -1,4 +1,5 @@
 import { InvoiceTotalsTable } from "./InvoiceTotalsTable";
+import { OrgSignatureVisual, resolveOrgLogoUrl, resolveDocumentMeta, resolvePaymentQrDetails, resolvePartyGst, resolveInvoiceBankDetails, PoweredByAassay } from "./OrgBrandingHelpers";
 import { getAdaptiveCompanyNameStyle, splitCompanyNameIntoTwoLines } from "@/lib/document-templates";
 import { resolveLineTaxRate, computeDocumentTotals, computeLineFinancials } from "@/lib/invoiceCalculations";
 import { useMemo } from "react";
@@ -50,15 +51,17 @@ export function CorporateBlueInvoiceTemplate({
     : Boolean((org?.gst_number || org?.tax_number)?.trim() && org?.gst_enabled !== false);
 
   const isRetailDoc = Boolean((invoice?.metadata as any)?.is_retail || isRetailOrg(org));
-  const rawBillToObj = invoice?.billing_address || (invoice?.clients as any)?.billing_address;
+  const rawBillToObj = invoice?.billing_address || (invoice?.clients as any)?.billing_address || (invoice?.vendors as any)?.billing_address;
   const parsedBillTo = typeof rawBillToObj === "string" ? (() => { try { return JSON.parse(rawBillToObj); } catch { return null; } })() : rawBillToObj;
 
   const clientName = (invoice?.metadata as any)?.client_name || (parsedBillTo && typeof parsedBillTo === "object" ? parsedBillTo.name : null) || (invoice.clients as any)?.display_name || (invoice.clients as any)?.company_name || (invoice.vendors as any)?.name || (invoice.vendors as any)?.display_name || invoice.client_name || "Client Name";
-  const clientGst = (invoice.clients as any)?.tax_number || (invoice.vendors as any)?.tax_number || invoice.client_gst;
+  const clientGst = resolvePartyGst(invoice, parsedBillTo);
   const referredBy = (invoice?.metadata as any)?.referred_by;
   const referredByLabel = (invoice?.metadata as any)?.referred_by_label || "Referred By";
   const clientPhone = (invoice?.metadata as any)?.client_mobile || (parsedBillTo && typeof parsedBillTo === "object" ? parsedBillTo.phone : null) || (invoice.clients as any)?.phone || (invoice.vendors as any)?.phone || invoice.client_phone;
-  const number = type === "estimate" ? invoice.estimate_number : (type === "po" ? invoice.po_number : (type === "bill" ? invoice.bill_number : invoice.invoice_number));
+  const { number, formattedDate, formattedDueDate, hideDueDate } = resolveDocumentMeta(invoice, type);
+  const logoUrl = resolveOrgLogoUrl(org, invoice);
+  const qrDetails = resolvePaymentQrDetails(org, invoice, type);
   const balanceDue = type === "estimate" ? Number(invoice.total) : Number(invoice.balance_due ?? invoice.total);
 
   // Address parsing
@@ -77,22 +80,59 @@ export function CorporateBlueInvoiceTemplate({
     }
   }, [org?.address]);
 
-  // Billing address parsing
-  const billingAddressLines: string[] = useMemo(() => {
-    const raw = invoice.billing_address || (invoice.clients as any)?.billing_address || (invoice.clients as any)?.address || (invoice.vendors as any)?.address;
-    if (!raw) return [];
+  // Billing & Shipping address parsing
+  const parsePartyLines = (raw: any): { lines: string[]; name: string } => {
+    if (!raw) return { lines: [], name: "" };
     try {
       const a = typeof raw === "string" ? JSON.parse(raw) : raw;
-      const res: string[] = [];
-      if (a?.street) res.push(a.street);
-      const cityLine = [a?.city, a?.state, a?.zip].filter(Boolean).join(", ");
-      if (cityLine) res.push(cityLine);
-      if (a?.country) res.push(a.country);
-      return res;
+      if (a && typeof a === "object") {
+        const res: string[] = [];
+        if (a?.street) res.push(a.street);
+        const cityLine = [a?.city, a?.state, a?.zip].filter(Boolean).join(", ");
+        if (cityLine) res.push(cityLine);
+        if (a?.country) res.push(a.country);
+        return { lines: res, name: a?.name || "" };
+      }
+      return { lines: [String(raw)], name: "" };
     } catch {
-      return [];
+      return { lines: String(raw).trim() ? [String(raw).trim()] : [], name: "" };
     }
-  }, [invoice?.billing_address]);
+  };
+
+  const billingAddressLines: string[] = useMemo(() => {
+    const raw = invoice.billing_address || (invoice.clients as any)?.billing_address || (invoice.clients as any)?.address || (invoice.vendors as any)?.address;
+    return parsePartyLines(raw).lines;
+  }, [invoice?.billing_address, invoice?.clients, invoice?.vendors]);
+
+  const isShipSameAsBill = Boolean(snapshot.shipping_same_as_billing || org?.shipping_same_as_billing);
+
+  const { shipToName, shippingAddressLines, shipToGst, shipToPhone } = useMemo(() => {
+    if (isShipSameAsBill) {
+      return {
+        shipToName: clientName,
+        shippingAddressLines: billingAddressLines,
+        shipToGst: clientGst,
+        shipToPhone: clientPhone,
+      };
+    }
+    const rawShip = invoice.shipping_address || (invoice.clients as any)?.shipping_address;
+    if (rawShip) {
+      const parsed = parsePartyLines(rawShip);
+      const sObj = typeof rawShip === "string" ? (() => { try { return JSON.parse(rawShip); } catch { return null; } })() : rawShip;
+      return {
+        shipToName: parsed.name || clientName,
+        shippingAddressLines: parsed.lines,
+        shipToGst: sObj && typeof sObj === "object" ? String(sObj.gstin || sObj.tax_number || sObj.gst_number || "") : "",
+        shipToPhone: sObj && typeof sObj === "object" ? String(sObj.phone || sObj.contact || "") : "",
+      };
+    }
+    return {
+      shipToName: clientName,
+      shippingAddressLines: isRetailDoc ? [] : billingAddressLines,
+      shipToGst: isRetailDoc ? "" : clientGst,
+      shipToPhone: isRetailDoc ? "" : clientPhone,
+    };
+  }, [invoice?.shipping_address, invoice?.clients, clientName, isRetailDoc, billingAddressLines, isShipSameAsBill, clientGst, clientPhone]);
 
   // Place of Supply
   const placeOfSupply = useMemo(() => {
@@ -149,7 +189,7 @@ export function CorporateBlueInvoiceTemplate({
 
   return (
     <div
-      className="bg-white text-slate-800"
+      className="invoice-printable bg-white text-slate-800"
       style={{
         fontFamily: "'Inter', sans-serif, system-ui",
         fontSize: 12,
@@ -157,6 +197,9 @@ export function CorporateBlueInvoiceTemplate({
         padding: "16px 22px",
         color: "#0f172a",
         boxSizing: "border-box",
+        minHeight: "297mm",
+        display: "flex",
+        flexDirection: "column",
       }}
     >
       {/* 1. Header Section */}
@@ -164,21 +207,25 @@ export function CorporateBlueInvoiceTemplate({
         {/* Company Info Left */}
         <div style={{ flex: 1, paddingRight: 20 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 6 }}>
-            {org?.template_show_logo !== false && org?.logo_url ? (
-              <img src={org.logo_url} alt={org.name} style={{ maxHeight: 54, maxWidth: 180, objectFit: "contain" }} />
+            {logoUrl ? (
+              <img src={logoUrl} alt={org?.name || "Logo"} style={{ maxHeight: 54, maxWidth: 180, objectFit: "contain", flexShrink: 0 }} />
             ) : (
-              <div style={{ width: 42, height: 42, background: primaryBlue, color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", borderRadius: 8, fontWeight: 900, fontSize: 22 }}>
-                A
-              </div>
+              org?.template_show_logo !== false && (
+                <div style={{ width: 42, height: 42, background: primaryBlue, color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", borderRadius: 8, fontWeight: 900, fontSize: 22, flexShrink: 0 }}>
+                  {org?.name?.trim()?.charAt(0)?.toUpperCase() || "B"}
+                </div>
+              )
             )}
             <div>
               <div style={{ fontSize: getAdaptiveCompanyNameStyle(org?.name).fontSize, fontWeight: 900, color: darkNavy, letterSpacing: -0.3, lineHeight: getAdaptiveCompanyNameStyle(org?.name).lineHeight }}>
                 <div>{orgLine1}</div>
                 {orgLine2 && <div>{orgLine2}</div>}
               </div>
-              <div style={{ fontSize: 11, color: "#64748b", marginTop: 2 }}>
-                {org?.tagline || "Your Tagline Goes Here"}
-              </div>
+              {org?.tagline && (
+                <div style={{ fontSize: 11, color: "#64748b", marginTop: 2 }}>
+                  {org.tagline}
+                </div>
+              )}
             </div>
           </div>
 
@@ -220,67 +267,112 @@ export function CorporateBlueInvoiceTemplate({
         <div style={{ width: 1.5, background: "#cbd5e1", margin: "0 16px" }} />
 
         {/* Invoice Meta Right */}
-        <div style={{ width: 300, textAlign: "right" }}>
-          <div style={{ fontSize: 24, fontWeight: 900, color: darkNavy, letterSpacing: 0.5, textTransform: "uppercase" }}>
+        <div style={{ width: 310, flexShrink: 0 }}>
+          <div style={{ fontSize: 24, fontWeight: 900, color: darkNavy, letterSpacing: 0.5, textTransform: "uppercase", textAlign: "right" }}>
             {titleText}
           </div>
           <div style={{ height: 3.5, background: primaryBlue, width: "100%", marginTop: 4, marginBottom: 14, borderRadius: 2 }} />
 
-          <div style={{ display: "flex", flexDirection: "column", gap: 8, fontSize: 11 }}>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 8 }}>
-              <div style={{ background: lightBlueBg, color: primaryBlue, padding: 4, borderRadius: 4 }}>
-                <FileText style={{ width: 14, height: 14 }} />
+          <div style={{ display: "flex", flexDirection: "column", gap: 7, fontSize: 11 }}>
+            <div style={{ display: "grid", gridTemplateColumns: "22px 104px 1fr", alignItems: "center", columnGap: 8 }}>
+              <div style={{ background: lightBlueBg, color: primaryBlue, width: 22, height: 22, display: "flex", alignItems: "center", justifyContent: "center", borderRadius: 4 }}>
+                <FileText style={{ width: 13, height: 13 }} />
               </div>
-              <span style={{ fontWeight: 700, width: 100, textAlign: "left" }}>{type === "estimate" ? "Quotation No." : (type === "po" ? "PO No." : "Invoice No.")}</span>
-              <span style={{ fontWeight: 600, color: "#0f172a" }}>: {number}</span>
+              <span style={{ fontWeight: 700, textAlign: "left" }}>{type === "estimate" ? "Quotation No." : (type === "po" ? "PO No." : (type === "bill" ? "Bill No." : "Invoice No."))}</span>
+              <span style={{ fontWeight: 600, color: "#0f172a", textAlign: "left" }}>: {number || "-"}</span>
             </div>
 
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 8 }}>
-              <div style={{ background: lightBlueBg, color: primaryBlue, padding: 4, borderRadius: 4 }}>
-                <Calendar style={{ width: 14, height: 14 }} />
+            <div style={{ display: "grid", gridTemplateColumns: "22px 104px 1fr", alignItems: "center", columnGap: 8 }}>
+              <div style={{ background: lightBlueBg, color: primaryBlue, width: 22, height: 22, display: "flex", alignItems: "center", justifyContent: "center", borderRadius: 4 }}>
+                <Calendar style={{ width: 13, height: 13 }} />
               </div>
-              <span style={{ fontWeight: 700, width: 100, textAlign: "left" }}>{type === "estimate" ? "Quotation Date" : (type === "po" ? "PO Date" : "Invoice Date")}</span>
-              <span style={{ fontWeight: 600, color: "#0f172a" }}>: {invoice.issue_date || invoice.bill_date || invoice.date || "-"}</span>
+              <span style={{ fontWeight: 700, textAlign: "left" }}>{type === "estimate" ? "Quotation Date" : (type === "po" ? "PO Date" : (type === "bill" ? "Bill Date" : "Invoice Date"))}</span>
+              <span style={{ fontWeight: 600, color: "#0f172a", textAlign: "left" }}>: {formattedDate || "-"}</span>
             </div>
 
-            {(type === "invoice" || type === "bill") && invoice.due_date && !isRetailDoc && !(invoice.metadata as any)?.hide_due_date && (invoice.metadata as any)?.payment_terms !== 0 && (
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 8 }}>
-                <div style={{ background: lightBlueBg, color: primaryBlue, padding: 4, borderRadius: 4 }}>
-                  <Calendar style={{ width: 14, height: 14 }} />
+            {((type === "invoice" || type === "bill") && formattedDueDate && !isRetailDoc && !hideDueDate) && (
+              <div style={{ display: "grid", gridTemplateColumns: "22px 104px 1fr", alignItems: "center", columnGap: 8 }}>
+                <div style={{ background: lightBlueBg, color: primaryBlue, width: 22, height: 22, display: "flex", alignItems: "center", justifyContent: "center", borderRadius: 4 }}>
+                  <Calendar style={{ width: 13, height: 13 }} />
                 </div>
-                <span style={{ fontWeight: 700, width: 100, textAlign: "left" }}>Due Date</span>
-                <span style={{ fontWeight: 600, color: "#0f172a" }}>: {invoice.due_date}</span>
+                <span style={{ fontWeight: 700, textAlign: "left" }}>Due Date</span>
+                <span style={{ fontWeight: 600, color: "#0f172a", textAlign: "left" }}>: {formattedDueDate}</span>
+              </div>
+            )}
+            {type === "estimate" && formattedDueDate && (
+              <div style={{ display: "grid", gridTemplateColumns: "22px 104px 1fr", alignItems: "center", columnGap: 8 }}>
+                <div style={{ background: lightBlueBg, color: primaryBlue, width: 22, height: 22, display: "flex", alignItems: "center", justifyContent: "center", borderRadius: 4 }}>
+                  <Calendar style={{ width: 13, height: 13 }} />
+                </div>
+                <span style={{ fontWeight: 700, textAlign: "left" }}>Valid Till</span>
+                <span style={{ fontWeight: 600, color: "#0f172a", textAlign: "left" }}>: {formattedDueDate}</span>
+              </div>
+            )}
+            {type === "po" && formattedDueDate && !hideDueDate && (
+              <div style={{ display: "grid", gridTemplateColumns: "22px 104px 1fr", alignItems: "center", columnGap: 8 }}>
+                <div style={{ background: lightBlueBg, color: primaryBlue, width: 22, height: 22, display: "flex", alignItems: "center", justifyContent: "center", borderRadius: 4 }}>
+                  <Calendar style={{ width: 13, height: 13 }} />
+                </div>
+                <span style={{ fontWeight: 700, textAlign: "left" }}>Delivery Date</span>
+                <span style={{ fontWeight: 600, color: "#0f172a", textAlign: "left" }}>: {formattedDueDate}</span>
               </div>
             )}
 
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 8 }}>
-              <div style={{ background: lightBlueBg, color: primaryBlue, padding: 4, borderRadius: 4 }}>
-                <MapPin style={{ width: 14, height: 14 }} />
+            <div style={{ display: "grid", gridTemplateColumns: "22px 104px 1fr", alignItems: "center", columnGap: 8 }}>
+              <div style={{ background: lightBlueBg, color: primaryBlue, width: 22, height: 22, display: "flex", alignItems: "center", justifyContent: "center", borderRadius: 4 }}>
+                <MapPin style={{ width: 13, height: 13 }} />
               </div>
-              <span style={{ fontWeight: 700, width: 100, textAlign: "left" }}>Place of Supply</span>
-              <span style={{ fontWeight: 600, color: "#0f172a" }}>: {placeOfSupply}</span>
+              <span style={{ fontWeight: 700, textAlign: "left" }}>Place of Supply</span>
+              <span style={{ fontWeight: 600, color: "#0f172a", textAlign: "left" }}>: {placeOfSupply}</span>
             </div>
           </div>
         </div>
       </div>
 
-      {/* 2. BILL TO Section */}
-      <div style={{ border: `1px solid ${lightBorder}`, borderRadius: 6, overflow: "hidden", marginBottom: 20 }}>
-        <div style={{ background: lightBlueBg, borderBottom: `1px solid ${lightBorder}`, padding: "6px 12px", display: "flex", alignItems: "center", gap: 8, color: primaryBlue, fontWeight: 800, fontSize: 12 }}>
-          <User style={{ width: 15, height: 15 }} />
-          <span>BILL TO</span>
-        </div>
-        <div style={{ padding: "10px 14px", fontSize: 11, background: "#ffffff" }}>
-          <div style={{ fontWeight: 800, fontSize: 13, color: darkNavy, marginBottom: 2 }}>{clientName}</div>
-          {billingAddressLines.map((line, idx) => (
-            <div key={idx} style={{ color: "#475569" }}>{line}</div>
-          ))}
-          <div style={{ display: "flex", gap: 24, marginTop: 6, fontWeight: 600, color: "#1e293b" }}>
-            {clientGst && <div>GSTIN : <span style={{ fontWeight: 700 }}>{clientGst}</span></div>}
-            {clientPhone && <div>Mobile : <span style={{ fontWeight: 700 }}>{clientPhone}</span></div>}
-            {referredBy && <div style={{ color: primaryBlue, fontWeight: 700 }}>{referredByLabel} : <span>{referredBy}</span></div>}
+      {/* 2. BILL TO & SHIP TO Section */}
+      <div style={{ display: "grid", gridTemplateColumns: (!isRetailDoc || shippingAddressLines.length > 0) ? "1fr 1fr" : "1fr", gap: 16, marginBottom: 20 }}>
+        <div style={{ border: `1px solid ${lightBorder}`, borderRadius: 6, overflow: "hidden" }}>
+          <div style={{ background: lightBlueBg, borderBottom: `1px solid ${lightBorder}`, padding: "6px 12px", display: "flex", alignItems: "center", gap: 8, color: primaryBlue, fontWeight: 800, fontSize: 12 }}>
+            <User style={{ width: 15, height: 15 }} />
+            <span>BILL TO</span>
+          </div>
+          <div style={{ padding: "10px 14px", fontSize: 11, background: "#ffffff" }}>
+            <div style={{ fontWeight: 800, fontSize: 13, color: darkNavy, marginBottom: 2 }}>{clientName}</div>
+            {billingAddressLines.map((line, idx) => (
+              <div key={idx} style={{ color: "#475569" }}>{line}</div>
+            ))}
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "6px 20px", marginTop: 6, fontWeight: 600, color: "#1e293b" }}>
+              {clientGst && <div>GSTIN : <span style={{ fontWeight: 700 }}>{clientGst}</span></div>}
+              {clientPhone && <div>Mobile : <span style={{ fontWeight: 700 }}>{clientPhone}</span></div>}
+              {referredBy && <div style={{ color: primaryBlue, fontWeight: 700 }}>{referredByLabel} : <span>{referredBy}</span></div>}
+            </div>
           </div>
         </div>
+
+        {(!isRetailDoc || shippingAddressLines.length > 0) && (
+          <div style={{ border: `1px solid ${lightBorder}`, borderRadius: 6, overflow: "hidden" }}>
+            <div style={{ background: lightBlueBg, borderBottom: `1px solid ${lightBorder}`, padding: "6px 12px", display: "flex", alignItems: "center", gap: 8, color: primaryBlue, fontWeight: 800, fontSize: 12 }}>
+              <MapPin style={{ width: 15, height: 15 }} />
+              <span>SHIP TO</span>
+            </div>
+            <div style={{ padding: "10px 14px", fontSize: 11, background: "#ffffff" }}>
+              <div style={{ fontWeight: 800, fontSize: 13, color: darkNavy, marginBottom: 2 }}>{shipToName || clientName}</div>
+              {shippingAddressLines.length > 0 ? (
+                shippingAddressLines.map((line, idx) => (
+                  <div key={idx} style={{ color: "#475569" }}>{line}</div>
+                ))
+              ) : (
+                <div style={{ color: "#64748b" }}>Same as Billing Address</div>
+              )}
+              {(shipToGst || shipToPhone) && (
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "6px 20px", marginTop: 6, fontWeight: 600, color: "#1e293b" }}>
+                  {shipToGst && <div>GSTIN : <span style={{ fontWeight: 700 }}>{shipToGst}</span></div>}
+                  {shipToPhone && <div>Mobile : <span style={{ fontWeight: 700 }}>{shipToPhone}</span></div>}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* 2.5 E-Invoice & E-Way Bill */}
@@ -341,7 +433,8 @@ export function CorporateBlueInvoiceTemplate({
         </thead>
         <tbody>
           {lines.map((line, idx) => {
-            const dRatio = invoice?.subtotal > 0 && invoice?.discount > 0 ? (Number(invoice.discount) / Number(invoice.subtotal)) : 0;
+            const effectiveDisc = Number(invoice?.total_discount ?? (invoice?.discount_type === "percentage" ? (Number(invoice?.subtotal || 0) * Number(invoice?.discount || 0)) / 100 : invoice?.discount) ?? 0);
+            const dRatio = invoice?.subtotal > 0 && effectiveDisc > 0 ? Math.min(1, effectiveDisc / Number(invoice.subtotal)) : 0;
             const { qty, rate, taxableAmt, taxRate, taxAmt, lineTotal } = computeLineFinancials(line, dRatio);
             const itemName = line.name || line.items?.name || line.item?.name || line.item_name || (line.description ? String(line.description).split("\n")[0] : "") || "Item";
             const itemDesc = (line.name || line.items?.name || line.item?.name || line.item_name)
@@ -394,66 +487,80 @@ export function CorporateBlueInvoiceTemplate({
         </tbody>
       </table>
 
-      {/* 4. Middle Section: Notes & Tax Breakdown */}
-      <div style={{ display: "flex", gap: 32, marginBottom: 24, alignItems: "flex-start" }}>
-        {/* Left Side: Notes */}
-        <div style={{ flex: 1 }}>
-          {(invoice?.metadata?.show_notes !== false && invoice.notes && invoice.notes.trim()) ? (
-            <div>
-              <div style={{ fontSize: 11, fontWeight: 800, color: darkNavy, marginBottom: 4, textDecoration: "underline" }}>Notes:</div>
-              <div style={{ fontSize: 11, color: "#334155", whiteSpace: "pre-wrap", lineHeight: 1.5 }}>
-                {invoice.notes.trim()}
+      {/* 4. Middle Section: Notes & Terms (Left) + Totals & Tax Breakdown (Right) */}
+      {(() => {
+        const showTerms = !isRetailDoc && invoice?.metadata?.show_terms !== false;
+        const termsContent = showTerms ? (invoice?.terms_conditions || invoice?.terms || invoice?.default_terms || org?.default_terms)?.trim() : "";
+        const hasNotes = invoice?.metadata?.show_notes !== false && invoice.notes && invoice.notes.trim();
+        return (
+          <div style={{ display: "flex", gap: 32, marginBottom: 20, alignItems: "flex-start" }}>
+            {/* Left Side: Notes & Terms */}
+            <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 14 }}>
+              {hasNotes ? (
+                <div>
+                  <div style={{ fontSize: 11, fontWeight: 800, color: darkNavy, marginBottom: 4, textDecoration: "underline" }}>Notes:</div>
+                  <div style={{ fontSize: 11, color: "#334155", whiteSpace: "pre-wrap", wordBreak: "break-word", lineHeight: 1.5 }}>
+                    {invoice.notes.trim()}
+                  </div>
+                </div>
+              ) : null}
+
+              {termsContent ? (
+                <div>
+                  <div style={{ fontWeight: 800, color: darkNavy, display: "flex", alignItems: "center", gap: 5, marginBottom: 4, fontSize: 11 }}>
+                    <ShieldCheck style={{ width: 14, height: 14, color: primaryBlue }} />
+                    <span>TERMS &amp; CONDITIONS</span>
+                  </div>
+                  <div style={{ fontSize: 10.5, color: "#334155", lineHeight: 1.45, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
+                    {termsContent}
+                  </div>
+                </div>
+              ) : null}
+
+              <div style={{ textAlign: "left", marginTop: 4, color: primaryBlue, fontFamily: "serif", fontStyle: "italic", fontSize: 12, fontWeight: 600 }}>
+                —— Thank you for your business! ——
               </div>
             </div>
-          ) : null}
-          <div style={{ textAlign: "left", marginTop: invoice.notes ? 20 : 12, color: primaryBlue, fontFamily: "serif", fontStyle: "italic", fontSize: 12, fontWeight: 600 }}>
-            —— Thank you for your business! ——
+
+            {/* Right Side: Totals & Tax Breakdown */}
+            <div style={{ width: 330, fontSize: 11, flexShrink: 0 }}>
+              <InvoiceTotalsTable
+                invoice={invoice}
+                lines={lines}
+                taxBreakdown={taxBreakdown}
+                hasGst={hasGst}
+                fmt={fmt}
+                primaryColor={darkNavy}
+                accentColor={primaryBlue}
+                variant="corporate"
+                showItemCount={true}
+                type={type}
+                isInterstate={isInterstate}
+              />
+            </div>
           </div>
-        </div>
+        );
+      })()}
 
-        {/* Right Side: Totals & Tax Breakdown */}
-        <div style={{ width: 330, fontSize: 11 }}>
-          <InvoiceTotalsTable
-            invoice={invoice}
-            lines={lines}
-            taxBreakdown={taxBreakdown}
-            hasGst={hasGst}
-            fmt={fmt}
-            primaryColor={darkNavy}
-            accentColor={primaryBlue}
-            variant="corporate"
-            showItemCount={true}
-            type={type}
-             isInterstate={isInterstate}
-          />
-        </div>
-      </div>
-
-      {/* 5. Footer Grid: Bank Details, Terms, QR & Signature */}
+      {/* 5. Footer Grid: Bank Details, QR & Signature */}
       {(() => {
-        const showBank = invoice?.metadata?.show_bank_details !== false;
-        const showTerms = !isRetailDoc && invoice?.metadata?.show_terms !== false;
-        const invBank = invoice?.bank_details ? (typeof invoice.bank_details === "string" ? (() => { try { return JSON.parse(invoice.bank_details); } catch { return null; } })() : invoice.bank_details) : null;
-        const orgBank = org?.bank_details ? (typeof org.bank_details === "string" ? (() => { try { return JSON.parse(org.bank_details); } catch { return null; } })() : org.bank_details) : null;
+        const resolvedBank = resolveInvoiceBankDetails(org, invoice);
+        const bankAccName = resolvedBank.bankAccountName;
+        const bankName = resolvedBank.bankName;
+        const bankAccNum = resolvedBank.bankAccountNumber;
+        const bankIfsc = resolvedBank.bankIfsc;
+        const bankBranch = resolvedBank.bankBranch;
+        const hasBankDetails = resolvedBank.showBank && Boolean(bankName || bankAccNum || bankIfsc || bankBranch);
 
-        const isBankDisabled = !showBank || (invBank && invBank.enabled === false);
-        const bankAccName = invBank?.account_holder_name || invBank?.bank_account_name || (!isBankDisabled ? (orgBank?.account_holder_name || org?.bank_account_name || org?.name) : null);
-        const bankName = invBank?.bank_name || (!isBankDisabled ? (orgBank?.bank_name || org?.bank_name) : null);
-        const bankAccNum = invBank?.bank_account_number || invBank?.account_number || invBank?.account_no || (!isBankDisabled ? (orgBank?.bank_account_number || orgBank?.account_no || org?.bank_account_number || org?.bank_account_no || org?.bank_acc_number) : null);
-        const bankIfsc = invBank?.bank_ifsc || invBank?.ifsc || (!isBankDisabled ? (orgBank?.bank_ifsc || orgBank?.ifsc || org?.bank_ifsc) : null);
-        const bankBranch = invBank?.bank_branch || invBank?.branch || (!isBankDisabled ? (orgBank?.bank_branch || org?.bank_branch) : null);
-        const hasBankDetails = showBank && !isBankDisabled && Boolean(bankName || bankAccNum || bankIfsc);
-
-        const termsContent = showTerms ? (invoice?.terms_conditions || invoice?.terms || invoice?.default_terms || org?.default_terms)?.trim() : "";
-        const upiId = showBank ? (invBank?.bank_upi_id || invBank?.upi_id || orgBank?.bank_upi_id || org?.upi_id) : "";
-        const showQr = Boolean((showBank && upiId) || org?.qr_code_enabled);
+        const upiId = qrDetails.upiId;
+        const showQr = qrDetails.showQr;
 
         return (
           <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "flex-start", gap: 20, paddingTop: 14, borderTop: "1.5px solid #cbd5e1", fontSize: 11 }}>
             {/* Bank Details */}
             {type !== "po" && hasBankDetails && (
-              <div style={{ flex: "1 1 200px", minWidth: 180 }}>
-                <div style={{ fontWeight: 800, color: darkNavy, display: "flex", alignItems: "center", gap: 4, marginBottom: 4 }}>
+              <div style={{ flex: "1 1 220px", minWidth: 200 }}>
+                <div style={{ fontWeight: 800, color: darkNavy, display: "flex", alignItems: "center", gap: 5, marginBottom: 4 }}>
                   <CreditCard style={{ width: 14, height: 14, color: primaryBlue }} />
                   <span>BANK DETAILS</span>
                 </div>
@@ -467,36 +574,16 @@ export function CorporateBlueInvoiceTemplate({
               </div>
             )}
 
-            {/* Terms & Conditions */}
-            {termsContent && (
-              <div style={{ flex: "1 1 200px", minWidth: 180 }}>
-                <div style={{ fontWeight: 800, color: darkNavy, display: "flex", alignItems: "center", gap: 4, marginBottom: 4 }}>
-                  <ShieldCheck style={{ width: 14, height: 14, color: primaryBlue }} />
-                  <span>TERMS &amp; CONDITIONS</span>
-                </div>
-                <div style={{ fontSize: 10, color: "#334155", lineHeight: 1.4 }}>
-                  <div style={{ whiteSpace: "pre-wrap" }}>{termsContent}</div>
-                  <div style={{ textAlign: "center", marginTop: 8, fontStyle: "italic", color: primaryBlue, fontWeight: 600 }}>
-                    —— Thank You! ——
-                  </div>
-                </div>
-              </div>
-            )}
-
             {/* Scan to Pay */}
-            {type !== "po" && showQr && (
-              <div style={{ textAlign: "center", flex: "0 0 110px" }}>
+            {showQr && (
+              <div style={{ textAlign: "center", flex: "0 0 115px" }}>
                 <div style={{ fontWeight: 800, color: darkNavy, display: "flex", alignItems: "center", justifyContent: "center", gap: 4, marginBottom: 4 }}>
                   <QrCode style={{ width: 14, height: 14, color: primaryBlue }} />
-                  <span>SCAN TO PAY</span>
+                  <span>{qrDetails.label.toUpperCase()}</span>
                 </div>
                 <div style={{ display: "inline-block", background: "#ffffff", padding: 4, border: "1px solid #e2e8f0", borderRadius: 4 }}>
                   <QRCodeSVG
-                    value={
-                      upiId
-                        ? `upi://pay?pa=${upiId}&pn=${encodeURIComponent(org?.name || "")}&am=${grandTotal.toFixed(2)}&cu=INR`
-                        : (invoice?.id ? `${window.location.origin}/portal/invoice/${invoice.id}` : `${window.location.origin}/portal`)
-                    }
+                    value={qrDetails.qrValue}
                     size={64}
                     level="M"
                   />
@@ -506,26 +593,10 @@ export function CorporateBlueInvoiceTemplate({
             )}
 
             {/* Authorized Signature */}
-            <div style={{ textAlign: "center", display: "flex", flexDirection: "column", justifyContent: "space-between", flex: "0 0 160px", marginLeft: "auto" }}>
-              
-          {showSignature && org?.address?.signature_type && org?.address?.signature_type !== 'none' && (
-            <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'flex-end', height: 40, marginTop: -40, position: 'relative', zIndex: 10 }}>
-              {org.address.signature_type === 'image' && org.address.signature_image_url ? (
-                <img src={org.address.signature_image_url} alt="Signature" style={{ maxHeight: 60, mixBlendMode: 'multiply', objectFit: 'contain' }} />
-              ) : org.address.signature_type === 'font' && org.address.signature_name ? (
-                <div style={{ fontFamily: org.address.signature_font || 'Caveat', fontSize: 32, lineHeight: 1, color: '#1e293b' }}>
-                  {org.address.signature_name}
-                </div>
-              ) : null}
-            </div>
-          )}
+            <div style={{ textAlign: "center", display: "flex", flexDirection: "column", justifyContent: "space-between", flex: "0 0 170px", marginLeft: "auto" }}>
               <div style={{ fontWeight: 800, color: darkNavy }}>AUTHORIZED SIGNATURE</div>
-              <div style={{ margin: "8px 0 4px", minHeight: 36, display: "flex", alignItems: "center", justifyContent: "center" }}>
-                {org?.signature_url ? (
-                  <img src={org.signature_url} alt="Signature" style={{ maxHeight: 36, maxWidth: 140, margin: "0 auto" }} />
-                ) : (
-                  <div style={{ height: 28 }} />
-                )}
+              <div style={{ margin: "8px 0 4px", minHeight: 40, display: "flex", alignItems: "flex-end", justifyContent: "center" }}>
+                <OrgSignatureVisual org={org} showSignature={showSignature} maxHeight={42} fontSize={26} />
               </div>
               <div style={{ borderTop: "1px solid #cbd5e1", paddingTop: 3, fontSize: 10, color: "#64748b" }}>
                 For, {org?.name || "Company Name"}
@@ -535,29 +606,44 @@ export function CorporateBlueInvoiceTemplate({
         );
       })()}
 
-      {/* 6. Bottom Banner */}
-      {(org?.email || org?.website || org?.phone) && (
-        <div style={{ background: primaryBlue, color: "#ffffff", borderRadius: "0 0 4px 4px", marginTop: 14, padding: "6px 16px", display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 10, fontWeight: 600 }}>
-          {org?.email ? (
-            <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-              <Mail style={{ width: 12, height: 12 }} />
-              <span>{org.email}</span>
-            </div>
-          ) : <div />}
-          {org?.website && (
-            <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-              <Globe style={{ width: 12, height: 12 }} />
-              <span>{org.website}</span>
-            </div>
-          )}
-          {org?.phone && (
-            <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-              <Phone style={{ width: 12, height: 12 }} />
-              <span>{org.phone}</span>
-            </div>
-          )}
+      {/* 6. Bottom Banner & Powered By */}
+      <div style={{ marginTop: "auto", paddingTop: 14 }}>
+        <div style={{ textAlign: "center", fontSize: 11, fontWeight: 700, color: darkNavy, marginBottom: 6 }}>
+          Thank you for your business!
         </div>
-      )}
+        {(org?.email || org?.website || org?.phone) && (() => {
+          const footerContacts = [
+            org?.email ? { icon: <Mail style={{ width: 12, height: 12, flexShrink: 0 }} />, text: org.email } : null,
+            org?.website ? { icon: <Globe style={{ width: 12, height: 12, flexShrink: 0 }} />, text: org.website } : null,
+            org?.phone ? { icon: <Phone style={{ width: 12, height: 12, flexShrink: 0 }} />, text: org.phone } : null,
+          ].filter(Boolean) as { icon: JSX.Element; text: string }[];
+          return (
+            <div
+              style={{
+                background: primaryBlue,
+                color: "#ffffff",
+                borderRadius: "4px",
+                padding: "8px 16px",
+                display: "flex",
+                justifyContent: footerContacts.length === 1 ? "center" : "space-between",
+                alignItems: "center",
+                gap: 16,
+                fontSize: 10,
+                lineHeight: 1.2,
+                fontWeight: 600,
+              }}
+            >
+              {footerContacts.map((item, idx) => (
+                <div key={idx} style={{ display: "inline-flex", alignItems: "center", gap: 6, lineHeight: 1.2 }}>
+                  {item.icon}
+                  <span style={{ display: "inline-block", lineHeight: 1.2 }}>{item.text}</span>
+                </div>
+              ))}
+            </div>
+          );
+        })()}
+        <PoweredByAassay withTopBorder={false} />
+      </div>
     </div>
   );
 }

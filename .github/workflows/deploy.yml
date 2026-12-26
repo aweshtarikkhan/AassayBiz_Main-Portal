@@ -23,11 +23,22 @@ jobs:
 
       - name: Build production bundle
         env:
-          VITE_SUPABASE_PROJECT_ID: ${{ secrets.VITE_SUPABASE_PROJECT_ID || 'ewnsxsnjcolhdehrdrhf' }}
-          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.VITE_SUPABASE_PUBLISHABLE_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImV3bnN4c25qY29saGRlaHJkcmhmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQyNzA4NDUsImV4cCI6MjA5OTg0Njg0NX0.OIMzCCy7XwHq0-V0jN60SUbslNIL5MINI3EdyR42ojk' }}
-          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL || 'https://ewnsxsnjcolhdehrdrhf.supabase.co' }}
+          VITE_SUPABASE_PROJECT_ID: ${{ secrets.VITE_SUPABASE_PROJECT_ID || 'aws-self-hosted' }}
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.VITE_SUPABASE_PUBLISHABLE_KEY }}
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL || 'https://api.aassaybiz.com' }}
           VITE_WHATSAPP_SERVICE_URL: "https://aassaybiz.com/api"
-        run: npm run build
+        run: |
+          if [ -z "$VITE_SUPABASE_PUBLISHABLE_KEY" ]; then
+            echo "ERROR: VITE_SUPABASE_PUBLISHABLE_KEY secret is not configured. Refusing to deploy stale build."
+            exit 1
+          fi
+          case "$VITE_SUPABASE_URL" in
+            *supabase.co*)
+              echo "ERROR: VITE_SUPABASE_URL still points to legacy Supabase Cloud ($VITE_SUPABASE_URL). Update secret to https://api.aassaybiz.com."
+              exit 1
+              ;;
+          esac
+          npm run build
 
       - name: Copy build artifacts to EC2
         uses: appleboy/scp-action@master
