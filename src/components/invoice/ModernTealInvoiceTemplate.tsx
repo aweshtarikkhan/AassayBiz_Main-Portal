@@ -4,7 +4,7 @@ import { QRCodeSVG } from "qrcode.react";
 import { numberToWords } from "@/lib/number-to-words";
 import { resolveLineTaxRate, computeDocumentTotals, computeLineFinancials } from "@/lib/invoiceCalculations";
 import { InvoiceTotalsTable } from "./InvoiceTotalsTable";
-import { OrgSignatureVisual, parseOrgAddressObj, resolveOrgLogoUrl, resolveDocumentMeta, resolvePaymentQrDetails, resolveInvoiceBankDetails, PoweredByAassay } from "./OrgBrandingHelpers";
+import { OrgSignatureVisual, parseOrgAddressObj, resolveOrgLogoUrl, resolveDocumentMeta, resolvePaymentQrDetails, resolveInvoiceBankDetails, PoweredByAassay, formatInvoiceAddressState } from "./OrgBrandingHelpers";
 import { getAdaptiveCompanyNameStyle, splitCompanyNameIntoTwoLines } from "@/lib/document-templates";
 
 export interface InvoiceTemplateProps {
@@ -61,11 +61,11 @@ export function ModernTealInvoiceTemplate({
     if (typeof addr === "string") {
       try {
         const p = JSON.parse(addr);
-        if (p && typeof p === "object") return [p.street, p.city, p.state, p.zip, p.country].filter(Boolean).join(", ");
+        if (p && typeof p === "object") return [p.street, p.city, formatInvoiceAddressState(p.state), p.zip, p.country].filter(Boolean).join(", ");
       } catch {}
       return addr;
     }
-    const parts = [addr.street, addr.city, addr.state, addr.zip, addr.country].filter(Boolean);
+    const parts = [addr.street, addr.city, formatInvoiceAddressState(addr.state), addr.zip, addr.country].filter(Boolean);
     return parts.join(", ");
   };
   const billToAddress = getAddressString(invoice?.billing_address || cl?.billing_address || cl?.address);
@@ -74,6 +74,7 @@ export function ModernTealInvoiceTemplate({
   let shipToName = billToName;
   let shipToAddress = billToAddress;
   let shipToContact = billToPhone;
+  let shipToEmail = billToEmail;
   let shipToGst = billToGst;
   const isShipSameAsBill = Boolean(snapshot.shipping_same_as_billing || org?.shipping_same_as_billing);
   const sAddr = isShipSameAsBill ? null : (invoice?.shipping_address || cl?.shipping_address);
@@ -86,6 +87,7 @@ export function ModernTealInvoiceTemplate({
       if (s.name) shipToName = s.name;
       shipToAddress = getAddressString(s) || shipToAddress;
       if (s.phone || s.contact) shipToContact = s.phone || s.contact;
+      if (s.email) shipToEmail = s.email;
       if (s.gstin || s.tax_number) shipToGst = s.gstin || s.tax_number;
     } else if (typeof s === "string") {
       shipToAddress = s;
@@ -170,7 +172,7 @@ export function ModernTealInvoiceTemplate({
                 {orgLine2 && <span className="block">{orgLine2}</span>}
               </h2>
               <p className="whitespace-pre-wrap mt-0.5 text-[10px] text-gray-600 leading-tight">{orgAddrObj?.street || ""}</p>
-              <p className="text-[10px] text-gray-600 leading-tight">{[orgAddrObj?.city, orgAddrObj?.state, orgAddrObj?.zip].filter(Boolean).join(", ")}</p>
+              <p className="text-[10px] text-gray-600 leading-tight">{[orgAddrObj?.city, formatInvoiceAddressState(orgAddrObj?.state), orgAddrObj?.zip].filter(Boolean).join(", ")}</p>
             </div>
           </div>
           <div className="mt-2 flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-gray-600">
@@ -228,20 +230,18 @@ export function ModernTealInvoiceTemplate({
       {/* BILL TO / SHIP TO */}
       <div className="grid grid-cols-2 gap-3 mb-3">
         <div className="border border-gray-200 rounded-xl overflow-hidden">
-          <div className="text-white font-bold px-3 py-1 text-xs" style={{backgroundColor: primary}}>BILL TO</div>
+          <div className="text-white font-bold px-3 py-1 text-xs" style={{backgroundColor: primary}}>{type === "bill" ? "BILL FROM" : "BILL TO"}</div>
           <div className="p-2.5">
             <h3 className="font-bold text-xs mb-0.5">{billToName}</h3>
             <p className="whitespace-pre-wrap leading-tight text-[10px] text-gray-600">{billToAddress}</p>
             {billToGst && <p className="mt-2"><strong>GSTIN:</strong> {billToGst}</p>}
-            <p className="mt-1">
-              {billToEmail && <span><strong>Email:</strong> {billToEmail}  </span>}
-              {billToPhone && <span><strong>Mobile:</strong> {billToPhone}</span>}
-            </p>
+            {billToEmail && <p className="mt-1"><strong>Email:</strong> {billToEmail}</p>}
+            {billToPhone && <p className="mt-0.5"><strong>Mobile:</strong> {billToPhone}</p>}
           </div>
         </div>
         
         <div className="border border-gray-200 rounded-xl overflow-hidden">
-          <div className="text-white font-bold px-3 py-1 text-xs" style={{backgroundColor: primary}}>{referredBy ? referredByLabel.toUpperCase() : "SHIP TO"}</div>
+          <div className="text-white font-bold px-3 py-1 text-xs" style={{backgroundColor: primary}}>{referredBy ? referredByLabel.toUpperCase() : (type === "bill" ? "SHIP FROM" : "SHIP TO")}</div>
           <div className="p-2.5">
             {referredBy ? (
               <h3 className="font-bold text-xs mb-0.5">{referredBy}</h3>
@@ -250,10 +250,8 @@ export function ModernTealInvoiceTemplate({
             ))}
             <p className="whitespace-pre-wrap leading-tight text-[10px] text-gray-600">{shipToAddress}</p>
             {shipToGst && <p className="mt-2"><strong>GSTIN:</strong> {shipToGst}</p>}
-            <p className="mt-1">
-              {shipToContact && <span><strong>Contact:</strong> {shipToContact}</span>}
-            </p>
-            {resolvedPlaceOfSupply && <p className="mt-1"><strong>Place of Supply:</strong> {resolvedPlaceOfSupply}</p>}
+            {shipToEmail && <p className="mt-1"><strong>Email:</strong> {shipToEmail}</p>}
+            {shipToContact && <p className="mt-0.5"><strong>Mobile:</strong> {shipToContact}</p>}
           </div>
         </div>
       </div>

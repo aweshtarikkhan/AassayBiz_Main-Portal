@@ -1,5 +1,5 @@
 import React from "react";
-import { OrgSignatureVisual, PoweredByAassay, resolveOrgLogoUrl, resolvePartyGst, resolveInvoiceBankDetails, resolvePaymentQrDetails } from "./OrgBrandingHelpers";
+import { OrgSignatureVisual, PoweredByAassay, resolveOrgLogoUrl, resolvePartyGst, resolveInvoiceBankDetails, resolvePaymentQrDetails, safeAddressString, formatInvoiceAddressState } from "./OrgBrandingHelpers";
 import { QRCodeSVG } from "qrcode.react";
 import { computeDocumentTotals } from "@/lib/invoiceCalculations";
 import { Calendar, CreditCard, Handshake } from "lucide-react";
@@ -41,8 +41,8 @@ export function IndustryA6GeometricInvoiceTemplate({
   const rawClientName = (invoice?.metadata as any)?.client_name || (parsedBillTo && typeof parsedBillTo === "object" ? parsedBillTo.name : null) || partyObj?.display_name || partyObj?.company_name || partyObj?.name || (invoice as any)?.client_name || "";
   const clientName = (rawClientName === "Walk-in Customer") ? "" : rawClientName;
 
-  const clientAddress = (parsedBillTo && typeof parsedBillTo === "object" ? [parsedBillTo.street, parsedBillTo.city, parsedBillTo.state, parsedBillTo.zip].filter(Boolean).join(", ") : null) || partyObj?.address || "";
-  const clientState = (parsedBillTo && typeof parsedBillTo === "object" ? parsedBillTo.state : null) || partyObj?.state || "";
+  const clientAddress = (parsedBillTo && typeof parsedBillTo === "object" ? [parsedBillTo.street, parsedBillTo.city, formatInvoiceAddressState(parsedBillTo.state), parsedBillTo.zip].filter(Boolean).join(", ") : null) || safeAddressString(partyObj?.address);
+  const clientState = formatInvoiceAddressState((parsedBillTo && typeof parsedBillTo === "object" ? parsedBillTo.state : null) || partyObj?.state || "");
   const clientPhone = (invoice?.metadata as any)?.client_mobile || (parsedBillTo && typeof parsedBillTo === "object" ? parsedBillTo.phone : null) || partyObj?.phone || partyObj?.mobile || invoice.client_phone || "";
   const clientGstin = resolvePartyGst(invoice, parsedBillTo);
 
@@ -60,11 +60,11 @@ export function IndustryA6GeometricInvoiceTemplate({
     try {
       const a = typeof org.address === "string" ? JSON.parse(org.address) : org.address;
       if (a?.street) addressLines.push(a.street);
-      const cityLine = [a?.city, a?.state, a?.zip].filter(Boolean).join(", ");
+      const cityLine = [a?.city, formatInvoiceAddressState(a?.state), a?.zip].filter(Boolean).join(", ");
       if (cityLine) addressLines.push(cityLine);
     } catch {}
   }
-  const orgAddressStr = addressLines.length > 0 ? addressLines.join(", ") : (org?.city ? `${org.city}, ${org?.state || ""}` : "123 Business Park, Main Hub");
+  const orgAddressStr = addressLines.length > 0 ? addressLines.join(", ") : (org?.city ? [org.city, formatInvoiceAddressState(org?.state)].filter(Boolean).join(", ") : "123 Business Park, Main Hub");
 
   const extractCity = (addr: any) => {
     if (!addr) return "";
@@ -189,7 +189,7 @@ export function IndustryA6GeometricInvoiceTemplate({
           {/* Bill To Card */}
           <div className="relative">
             <div className="inline-block bg-[#092147] text-white text-[7px] font-bold px-2 py-0.5 rounded-t-md uppercase tracking-wider">
-              Bill To:
+              {type === "bill" ? "Bill From:" : "Bill To:"}
             </div>
             <div className="bg-[#f0f4f9] border border-slate-200 rounded-b-md rounded-tr-md p-1.5 text-[7px] space-y-0.5 min-h-[58px]">
               <div className="font-bold text-[#092147] text-[7.5px]">{clientName || "Customer Name"}</div>

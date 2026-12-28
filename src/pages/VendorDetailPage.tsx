@@ -47,6 +47,7 @@ export default function VendorDetailPage() {
   const [editForm, setEditForm] = useState({
     name: "", display_name: "", email: "", phone: "", gstin: "", pan: "",
     payment_terms: "30", opening_balance: "0", notes: "",
+    street: "", city: "", state: "", zip: "",
   });
 
   // Bill search & sort
@@ -107,6 +108,10 @@ export default function VendorDetailPage() {
       payment_terms: String(vendor.payment_terms || 30),
       opening_balance: String(vendor.opening_balance || 0),
       notes: vendor.notes || "",
+      street: (vendor.billing_address && typeof vendor.billing_address === "object" ? vendor.billing_address.street : "") || "",
+      city: (vendor.billing_address && typeof vendor.billing_address === "object" ? vendor.billing_address.city : "") || "",
+      state: (vendor.billing_address && typeof vendor.billing_address === "object" ? vendor.billing_address.state : "") || "",
+      zip: (vendor.billing_address && typeof vendor.billing_address === "object" ? vendor.billing_address.zip : "") || "",
     });
     setEditOpen(true);
   };
@@ -127,6 +132,7 @@ export default function VendorDetailPage() {
       return;
     }
 
+    const existingAddr = vendor?.billing_address && typeof vendor.billing_address === "object" ? vendor.billing_address : {};
     const payload = {
       name: editForm.name.trim(),
       display_name: editForm.display_name?.trim() || null,
@@ -137,6 +143,13 @@ export default function VendorDetailPage() {
       payment_terms: Number(editForm.payment_terms) || 30,
       opening_balance: Number(editForm.opening_balance) || 0,
       notes: editForm.notes?.trim() || null,
+      billing_address: {
+        ...existingAddr,
+        street: editForm.street.trim() || null,
+        city: editForm.city.trim() || null,
+        state: editForm.state.trim() || null,
+        zip: editForm.zip.trim() || null,
+      },
     };
 
     const { error } = await (supabase as any).from("vendors").update(payload).eq("id", vendor.id);
@@ -402,7 +415,7 @@ export default function VendorDetailPage() {
           <ShoppingCart className="mr-1.5 h-4 w-4" /> + Purchase Order
         </Button>
         <Button size="sm" className="bg-primary hover:bg-primary/90 shadow-sm" onClick={() => navigate(`/purchase-invoices/new?vendor_id=${id}`)}>
-          <Plus className="mr-1.5 h-4 w-4" /> + New Purchase Bill
+          <Plus className="mr-1.5 h-4 w-4" /> New Purchase Bill
         </Button>
       </PageHeader>
 
@@ -1042,6 +1055,38 @@ export default function VendorDetailPage() {
                 type="number"
                 value={editForm.opening_balance}
                 onChange={(e) => setEditForm({ ...editForm, opening_balance: e.target.value })}
+              />
+            </div>
+            <div className="col-span-2 space-y-1.5">
+              <Label>Address / Street</Label>
+              <Input
+                value={editForm.street}
+                onChange={(e) => setEditForm({ ...editForm, street: e.target.value })}
+                placeholder="Street address, area, landmark..."
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label>City</Label>
+              <Input
+                value={editForm.city}
+                onChange={(e) => setEditForm({ ...editForm, city: e.target.value })}
+                placeholder="City"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label>State / State Code</Label>
+              <Input
+                value={editForm.state}
+                onChange={(e) => setEditForm({ ...editForm, state: e.target.value })}
+                placeholder="e.g. Madhya Pradesh or 23"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label>PIN / Zip Code</Label>
+              <Input
+                value={editForm.zip}
+                onChange={(e) => setEditForm({ ...editForm, zip: e.target.value })}
+                placeholder="e.g. 462041"
               />
             </div>
             <div className="col-span-2 space-y-1.5">

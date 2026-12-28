@@ -1,5 +1,5 @@
 import React from "react";
-import { OrgSignatureVisual, resolveOrgLogoUrl, resolvePartyGst, PoweredByAassay } from "./OrgBrandingHelpers";
+import { OrgSignatureVisual, resolveOrgLogoUrl, resolvePartyGst, PoweredByAassay, formatInvoiceAddressState } from "./OrgBrandingHelpers";
 import { resolveLineTaxRate, computeDocumentTotals } from "@/lib/invoiceCalculations";
 import { Phone, Mail, MapPin } from "lucide-react";
 import { isRetailOrg } from "@/lib/business-category";
@@ -56,11 +56,11 @@ export function RetailA5InvoiceTemplate({
     try {
       const a = typeof org.address === "string" ? JSON.parse(org.address) : org.address;
       if (a?.street) addressLines.push(a.street);
-      const cityLine = [a?.city, a?.state, a?.zip].filter(Boolean).join(", ");
+      const cityLine = [a?.city, formatInvoiceAddressState(a?.state), a?.zip].filter(Boolean).join(", ");
       if (cityLine) addressLines.push(cityLine);
     } catch {}
   }
-  const orgAddressStr = addressLines.length > 0 ? addressLines.join(", ") : (org?.city ? `${org.city}, ${org?.state || ""}` : "123, Business Road, City");
+  const orgAddressStr = addressLines.length > 0 ? addressLines.join(", ") : (org?.city ? [org.city, formatInvoiceAddressState(org?.state)].filter(Boolean).join(", ") : "123, Business Road, City");
 
   // Totals calculation
   const subtotal = Number(invoice.subtotal ?? lines.reduce((acc, l) => acc + (Number(l.quantity || 1) * Number(l.rate || 0)), 0));

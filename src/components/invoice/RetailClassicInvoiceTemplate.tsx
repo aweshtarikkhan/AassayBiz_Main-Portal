@@ -1,5 +1,5 @@
 import React from "react";
-import { OrgSignatureVisual, resolveOrgLogoUrl, resolvePartyGst, PoweredByAassay } from "./OrgBrandingHelpers";
+import { OrgSignatureVisual, resolveOrgLogoUrl, resolvePartyGst, PoweredByAassay, formatInvoiceAddressState } from "./OrgBrandingHelpers";
 import { numberToWords } from "@/lib/number-to-words";
 
 interface RetailClassicInvoiceTemplateProps {
@@ -61,7 +61,7 @@ export function RetailClassicInvoiceTemplate({
   const clientAddressParts: string[] = [];
   if (parsedBillTo && typeof parsedBillTo === "object") {
     if (parsedBillTo.street) clientAddressParts.push(parsedBillTo.street);
-    const cityLine = [parsedBillTo.city, parsedBillTo.state, parsedBillTo.zip].filter(Boolean).join(", ");
+    const cityLine = [parsedBillTo.city, formatInvoiceAddressState(parsedBillTo.state), parsedBillTo.zip].filter(Boolean).join(", ");
     if (cityLine) clientAddressParts.push(cityLine);
   } else if (typeof rawBillToObj === "string" && rawBillToObj.trim() && !rawBillToObj.trim().startsWith("{")) {
     clientAddressParts.push(rawBillToObj.trim());
@@ -83,7 +83,7 @@ export function RetailClassicInvoiceTemplate({
     try {
       const a = typeof org.address === "string" ? JSON.parse(org.address) : org.address;
       if (a?.street) orgAddressLines.push(a.street);
-      const cityLine = [a?.city, a?.state, a?.zip].filter(Boolean).join(", ");
+      const cityLine = [a?.city, formatInvoiceAddressState(a?.state), a?.zip].filter(Boolean).join(", ");
       if (cityLine) orgAddressLines.push(cityLine);
     } catch {
       if (typeof org.address === "string") orgAddressLines.push(org.address);
@@ -93,7 +93,7 @@ export function RetailClassicInvoiceTemplate({
     orgAddressLines.length > 0
       ? orgAddressLines.join(", ")
       : org?.city
-        ? `${org.city}${org?.state ? `, ${org.state}` : ""}`
+        ? [org.city, formatInvoiceAddressState(org?.state)].filter(Boolean).join(", ")
         : "";
 
   // Collect custom fields (e.g. Doctor's Name, Reg. No., DL No., or any custom field added by user)

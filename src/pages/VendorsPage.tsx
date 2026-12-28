@@ -39,6 +39,7 @@ const vendorImportFields: ImportField[] = [
 const empty = {
   name: "", display_name: "", email: "", phone: "", gstin: "", pan: "",
   payment_terms: "30", opening_balance: "0", notes: "",
+  street: "", city: "", state: "", zip: "",
 };
 
 export default function VendorsPage() {
@@ -95,6 +96,8 @@ export default function VendorsPage() {
       toast({ title: "Vendor name is required", variant: "destructive" });
       return;
     }
+    const existingVendor = editId ? (list.find((v) => v.id === editId) as any) : null;
+    const existingAddr = existingVendor?.billing_address && typeof existingVendor.billing_address === "object" ? existingVendor.billing_address : {};
     const payload: any = {
       org_id: org.id,
       name: form.name.trim(),
@@ -106,6 +109,13 @@ export default function VendorsPage() {
       payment_terms: Number(form.payment_terms) || 30,
       opening_balance: Number(form.opening_balance) || 0,
       notes: form.notes || null,
+      billing_address: {
+        ...existingAddr,
+        street: form.street.trim() || null,
+        city: form.city.trim() || null,
+        state: form.state.trim() || null,
+        zip: form.zip.trim() || null,
+      },
     };
     const { error } = editId
       ? await (supabase as any).from("vendors").update(payload).eq("id", editId)
@@ -116,11 +126,13 @@ export default function VendorsPage() {
   };
 
   const edit = (v: Vendor) => {
+    const ba = ((v as any).billing_address && typeof (v as any).billing_address === "object") ? (v as any).billing_address : {};
     setEditId(v.id);
     setForm({
       name: v.name, display_name: v.display_name || "", email: v.email || "",
       phone: v.phone || "", gstin: v.gstin || "", pan: v.pan || "",
-      payment_terms: String(v.payment_terms || 30), opening_balance: String(v.opening_balance || 0), notes: "",
+      payment_terms: String(v.payment_terms || 30), opening_balance: String(v.opening_balance || 0), notes: (v as any).notes || "",
+      street: ba.street || "", city: ba.city || "", state: ba.state || "", zip: ba.zip || "",
     });
     setOpen(true);
   };
@@ -228,6 +240,10 @@ export default function VendorsPage() {
             <div><Label>PAN</Label><Input value={form.pan} onChange={e => setForm({ ...form, pan: e.target.value.toUpperCase() })} /></div>
             <div><Label>Payment Terms (days)</Label><Input type="number" value={form.payment_terms} onChange={e => setForm({ ...form, payment_terms: e.target.value })} /></div>
             <div><Label>Opening Balance</Label><Input type="number" value={form.opening_balance} onChange={e => setForm({ ...form, opening_balance: e.target.value })} /></div>
+            <div className="col-span-2"><Label>Address / Street</Label><Input value={form.street} onChange={e => setForm({ ...form, street: e.target.value })} placeholder="Street address, area, landmark..." /></div>
+            <div><Label>City</Label><Input value={form.city} onChange={e => setForm({ ...form, city: e.target.value })} placeholder="City" /></div>
+            <div><Label>State / State Code</Label><Input value={form.state} onChange={e => setForm({ ...form, state: e.target.value })} placeholder="e.g. Madhya Pradesh or 23" /></div>
+            <div><Label>PIN / Zip Code</Label><Input value={form.zip} onChange={e => setForm({ ...form, zip: e.target.value })} placeholder="e.g. 462041" /></div>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>

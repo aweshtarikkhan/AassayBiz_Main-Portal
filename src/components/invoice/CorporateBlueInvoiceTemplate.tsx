@@ -1,5 +1,5 @@
 import { InvoiceTotalsTable } from "./InvoiceTotalsTable";
-import { OrgSignatureVisual, resolveOrgLogoUrl, resolveDocumentMeta, resolvePaymentQrDetails, resolvePartyGst, resolveInvoiceBankDetails, PoweredByAassay } from "./OrgBrandingHelpers";
+import { OrgSignatureVisual, resolveOrgLogoUrl, resolveDocumentMeta, resolvePaymentQrDetails, resolvePartyGst, resolveInvoiceBankDetails, PoweredByAassay, formatInvoiceAddressState } from "./OrgBrandingHelpers";
 import { getAdaptiveCompanyNameStyle, splitCompanyNameIntoTwoLines } from "@/lib/document-templates";
 import { resolveLineTaxRate, computeDocumentTotals, computeLineFinancials } from "@/lib/invoiceCalculations";
 import { useMemo } from "react";
@@ -71,7 +71,7 @@ export function CorporateBlueInvoiceTemplate({
       const a = typeof org.address === "string" ? JSON.parse(org.address) : org.address;
       const res: string[] = [];
       if (a?.street) res.push(a.street);
-      const cityLine = [a?.city, a?.state, a?.zip].filter(Boolean).join(", ");
+      const cityLine = [a?.city, formatInvoiceAddressState(a?.state), a?.zip].filter(Boolean).join(", ");
       if (cityLine) res.push(cityLine);
       if (a?.country) res.push(a.country);
       return res;
@@ -88,7 +88,7 @@ export function CorporateBlueInvoiceTemplate({
       if (a && typeof a === "object") {
         const res: string[] = [];
         if (a?.street) res.push(a.street);
-        const cityLine = [a?.city, a?.state, a?.zip].filter(Boolean).join(", ");
+        const cityLine = [a?.city, formatInvoiceAddressState(a?.state), a?.zip].filter(Boolean).join(", ");
         if (cityLine) res.push(cityLine);
         if (a?.country) res.push(a.country);
         return { lines: res, name: a?.name || "" };
@@ -334,7 +334,7 @@ export function CorporateBlueInvoiceTemplate({
         <div style={{ border: `1px solid ${lightBorder}`, borderRadius: 6, overflow: "hidden" }}>
           <div style={{ background: lightBlueBg, borderBottom: `1px solid ${lightBorder}`, padding: "6px 12px", display: "flex", alignItems: "center", gap: 8, color: primaryBlue, fontWeight: 800, fontSize: 12 }}>
             <User style={{ width: 15, height: 15 }} />
-            <span>BILL TO</span>
+            <span>{type === "bill" ? "BILL FROM" : "BILL TO"}</span>
           </div>
           <div style={{ padding: "10px 14px", fontSize: 11, background: "#ffffff" }}>
             <div style={{ fontWeight: 800, fontSize: 13, color: darkNavy, marginBottom: 2 }}>{clientName}</div>
@@ -353,7 +353,7 @@ export function CorporateBlueInvoiceTemplate({
           <div style={{ border: `1px solid ${lightBorder}`, borderRadius: 6, overflow: "hidden" }}>
             <div style={{ background: lightBlueBg, borderBottom: `1px solid ${lightBorder}`, padding: "6px 12px", display: "flex", alignItems: "center", gap: 8, color: primaryBlue, fontWeight: 800, fontSize: 12 }}>
               <MapPin style={{ width: 15, height: 15 }} />
-              <span>SHIP TO</span>
+              <span>{type === "bill" ? "SHIP FROM" : "SHIP TO"}</span>
             </div>
             <div style={{ padding: "10px 14px", fontSize: 11, background: "#ffffff" }}>
               <div style={{ fontWeight: 800, fontSize: 13, color: darkNavy, marginBottom: 2 }}>{shipToName || clientName}</div>
@@ -516,10 +516,6 @@ export function CorporateBlueInvoiceTemplate({
                   </div>
                 </div>
               ) : null}
-
-              <div style={{ textAlign: "left", marginTop: 4, color: primaryBlue, fontFamily: "serif", fontStyle: "italic", fontSize: 12, fontWeight: 600 }}>
-                —— Thank you for your business! ——
-              </div>
             </div>
 
             {/* Right Side: Totals & Tax Breakdown */}

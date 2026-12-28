@@ -1,5 +1,5 @@
 import React from "react";
-import { OrgSignatureVisual, resolveOrgLogoUrl, resolveDocumentMeta, resolvePartyGst, resolveInvoiceBankDetails, PoweredByAassay } from "./OrgBrandingHelpers";
+import { OrgSignatureVisual, resolveOrgLogoUrl, resolveDocumentMeta, resolvePartyGst, resolveInvoiceBankDetails, PoweredByAassay, formatInvoiceAddressState } from "./OrgBrandingHelpers";
 import { Phone, Mail, MapPin } from "lucide-react";
 import { computeDocumentTotals } from "@/lib/invoiceCalculations";
 
@@ -59,7 +59,7 @@ export function IndustryA5ModernInvoiceTemplate({
     if (!obj) return { street: "", cityLine: "", name: "" };
     if (typeof obj === "string") return { street: obj, cityLine: "", name: "" };
     const street = obj.street || obj.address || "";
-    const cityParts = [obj.city, obj.state, obj.zip || obj.postal_code || obj.pincode].filter(Boolean);
+    const cityParts = [obj.city, formatInvoiceAddressState(obj.state), obj.zip || obj.postal_code || obj.pincode].filter(Boolean);
     return { street, cityLine: cityParts.join(", "), name: obj.name || "" };
   };
   const billAddress = formatAddressObj(parsedBillTo);
@@ -74,11 +74,11 @@ export function IndustryA5ModernInvoiceTemplate({
     try {
       const a = typeof org.address === "string" ? JSON.parse(org.address) : org.address;
       if (a?.street) addressLines.push(a.street);
-      const cityLine = [a?.city, a?.state, a?.zip].filter(Boolean).join(", ");
+      const cityLine = [a?.city, formatInvoiceAddressState(a?.state), a?.zip].filter(Boolean).join(", ");
       if (cityLine) addressLines.push(cityLine);
     } catch {}
   }
-  const orgAddressStr = addressLines.length > 0 ? addressLines.join(", ") : (org?.city ? `${org.city}, ${org?.state || ""}` : "123, Industrial Area, Phase II");
+  const orgAddressStr = addressLines.length > 0 ? addressLines.join(", ") : (org?.city ? [org.city, formatInvoiceAddressState(org?.state)].filter(Boolean).join(", ") : "123, Industrial Area, Phase II");
 
   const extractCity = (addr: any) => {
     if (!addr) return "";
@@ -203,7 +203,7 @@ export function IndustryA5ModernInvoiceTemplate({
         {/* Left: INVOICE TO */}
         <div className="pr-2 border-r border-slate-200">
           <div className="text-[10px] font-bold uppercase tracking-wider mb-0.5" style={{ color: cyanColor }}>
-            INVOICE TO:
+            {type === "bill" ? "BILL FROM:" : "INVOICE TO:"}
           </div>
           <div className="font-extrabold text-xs text-slate-900">
             {clientName || "Walk-in Customer"}
@@ -241,7 +241,7 @@ export function IndustryA5ModernInvoiceTemplate({
         {/* Right: SHIP TO */}
         <div className="pl-1">
           <div className="text-[10px] font-bold uppercase tracking-wider mb-0.5" style={{ color: cyanColor }}>
-            SHIP TO:
+            {type === "bill" ? "SHIP FROM:" : "SHIP TO:"}
           </div>
           <div className="font-extrabold text-xs text-slate-900">
             {shipToName || clientName || "Shipping Destination"}

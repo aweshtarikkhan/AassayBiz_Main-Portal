@@ -15,6 +15,56 @@ export function parseOrgAddressObj(org: any): Record<string, any> {
   return {};
 }
 
+/**
+ * Formats an address state value for display on invoices/documents.
+ * Numeric GST state codes (e.g. "23", "07") are omitted so they are not
+ * confused with postal/PIN codes. Strings like "Madhya Pradesh (23)" or
+ * "23 - Madhya Pradesh" are cleaned to "Madhya Pradesh".
+ * The underlying state code remains stored in Settings for GST calculations.
+ */
+export function formatInvoiceAddressState(stateVal: any): string {
+  if (stateVal === null || stateVal === undefined) return "";
+  const raw = String(stateVal).trim();
+  if (!raw) return "";
+  if (/^\d{1,2}$/.test(raw)) return "";
+  const cleaned = raw.replace(/\s*\(\s*\d{1,2}\s*\)\s*$/, "").trim();
+  if (!cleaned || /^\d{1,2}$/.test(cleaned)) return "";
+  const prefixStripped = cleaned.replace(/^\d{1,2}\s*[-–:]\s*/, "").trim();
+  if (/^\d{1,2}$/.test(prefixStripped)) return "";
+  return prefixStripped;
+}
+
+/**
+ * Safely converts any address value (object, JSON string, or plain string)
+ * into a renderable string so an object like `{}` is never passed to React JSX.
+ */
+export function safeAddressString(addr: any): string {
+  if (!addr) return "";
+  if (typeof addr === "string") {
+    const trimmed = addr.trim();
+    if (!trimmed) return "";
+    if (trimmed.startsWith("{")) {
+      try {
+        const p = JSON.parse(trimmed);
+        if (p && typeof p === "object") {
+          return [p.street, p.city, formatInvoiceAddressState(p.state), p.zip || p.postal_code || p.pincode, p.country]
+            .filter(Boolean)
+            .join(", ");
+        }
+      } catch {
+        return trimmed;
+      }
+    }
+    return trimmed;
+  }
+  if (typeof addr === "object") {
+    return [addr.street, addr.city, formatInvoiceAddressState(addr.state), addr.zip || addr.postal_code || addr.pincode, addr.country]
+      .filter(Boolean)
+      .join(", ");
+  }
+  return String(addr);
+}
+
 export function resolvePartyGst(invoice: any, parsedBillTo?: any): string {
   const cl = invoice?.clients || invoice?.client || {};
   const vn = invoice?.vendors || invoice?.vendor || {};

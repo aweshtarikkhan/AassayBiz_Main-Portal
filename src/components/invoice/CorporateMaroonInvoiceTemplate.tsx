@@ -1,6 +1,6 @@
 import React from "react";
 import { QRCodeSVG } from "qrcode.react";
-import { OrgSignatureVisual, resolveOrgLogoUrl, resolveDocumentMeta, resolvePaymentQrDetails, resolvePartyGst, resolveInvoiceBankDetails, PoweredByAassay } from "./OrgBrandingHelpers";
+import { OrgSignatureVisual, resolveOrgLogoUrl, resolveDocumentMeta, resolvePaymentQrDetails, resolvePartyGst, resolveInvoiceBankDetails, PoweredByAassay, safeAddressString, formatInvoiceAddressState } from "./OrgBrandingHelpers";
 import { numberToWords } from "@/lib/number-to-words";
 import { getAdaptiveCompanyNameStyle } from "@/lib/document-templates";
 import { computeDocumentTotals } from "@/lib/invoiceCalculations";
@@ -47,17 +47,19 @@ export function CorporateMaroonInvoiceTemplate({
   const clientName = (rawClientName === "Walk-in Customer") ? "" : rawClientName;
 
   const isShipSameAsBill = Boolean(snapshot.shipping_same_as_billing || org?.shipping_same_as_billing);
-  const clientAddress = (parsedBillTo && typeof parsedBillTo === "object" ? [parsedBillTo.street, parsedBillTo.city, parsedBillTo.state, parsedBillTo.zip].filter(Boolean).join(", ") : null) || partyObj?.address || "";
+  const clientAddress = (parsedBillTo && typeof parsedBillTo === "object" ? [parsedBillTo.street, parsedBillTo.city, formatInvoiceAddressState(parsedBillTo.state), parsedBillTo.zip].filter(Boolean).join(", ") : null) || safeAddressString(partyObj?.address);
   const shipObj = isShipSameAsBill ? parsedBillTo : parsedShipping;
   const shippingAddress = isShipSameAsBill
     ? clientAddress
-    : ((shipObj && typeof shipObj === "object" ? [shipObj.street, shipObj.city, shipObj.state, shipObj.zip].filter(Boolean).join(", ") : null) || (typeof rawShippingObj === "string" && !rawShippingObj.trim().startsWith("{") ? rawShippingObj : "") || clientAddress);
+    : (safeAddressString(shipObj) || safeAddressString(rawShippingObj) || clientAddress);
 
   const clientPhone = (invoice?.metadata as any)?.client_mobile || (parsedBillTo && typeof parsedBillTo === "object" ? parsedBillTo.phone : null) || partyObj?.phone || partyObj?.mobile || invoice.client_phone || "";
+  const clientEmail = (invoice?.metadata as any)?.client_email || (parsedBillTo && typeof parsedBillTo === "object" ? parsedBillTo.email : null) || partyObj?.email || (invoice as any)?.client_email || "";
   const clientGstin = resolvePartyGst(invoice, parsedBillTo);
   const shipToName = isShipSameAsBill ? clientName : ((shipObj && typeof shipObj === "object" ? shipObj.name : "") || clientName);
   const shipToGstin = isShipSameAsBill ? clientGstin : ((shipObj && typeof shipObj === "object" ? (shipObj.gstin || shipObj.tax_number || shipObj.gst_number) : "") || "");
   const shipToPhone = isShipSameAsBill ? clientPhone : ((shipObj && typeof shipObj === "object" ? (shipObj.phone || shipObj.contact) : "") || "");
+  const shipToEmail = isShipSameAsBill ? clientEmail : ((shipObj && typeof shipObj === "object" ? shipObj.email : "") || "");
 
   const extractCity = (addr: any) => {
     if (!addr) return "";
@@ -99,11 +101,11 @@ export function CorporateMaroonInvoiceTemplate({
     try {
       const a = typeof org.address === "string" ? JSON.parse(org.address) : org.address;
       if (a?.street) addressLines.push(a.street);
-      const cityLine = [a?.city, a?.state, a?.zip].filter(Boolean).join(", ");
+      const cityLine = [a?.city, formatInvoiceAddressState(a?.state), a?.zip].filter(Boolean).join(", ");
       if (cityLine) addressLines.push(cityLine);
     } catch {}
   }
-  const orgAddressStr = addressLines.length > 0 ? addressLines.join(", ") : (org?.city ? `${org.city}, ${org?.state || ""}` : "Shop No. 12, Main Road, City, State - 452001");
+  const orgAddressStr = addressLines.length > 0 ? addressLines.join(", ") : (org?.city ? [org.city, formatInvoiceAddressState(org?.state)].filter(Boolean).join(", ") : "Shop No. 12, Main Road, City, State - 452001");
 
   const effectiveIsInterstate = isInterstate || (invoice.clients as any)?.is_interstate;
   const {
@@ -202,7 +204,7 @@ export function CorporateMaroonInvoiceTemplate({
       <div className="grid grid-cols-2 gap-4 border border-[#d9cfb8] bg-[#fdf8ee] p-3 rounded-sm mb-4 text-[10.5px]">
         {/* Bill To */}
         <div className="space-y-1">
-          <div className="text-[#6b1a1a] font-black tracking-wider uppercase text-[10px]">BILL TO</div>
+          <div className="text-[#6b1a1a] font-black tracking-wider uppercase text-[10px]">{type === "bill" ? "BILL FROM" : "BILL TO"}</div>
           <div className="space-y-0.5 text-[#222]">
             <div className="flex items-baseline gap-1">
               <span className="text-[#555] min-w-[125px]">Customer / Firm Name:</span>
@@ -222,6 +224,12 @@ export function CorporateMaroonInvoiceTemplate({
                 <span className="border-b border-dotted border-[#999] flex-1 pb-0.5 min-h-[16px]">{clientPhone}</span>
               </div>
             </div>
+            {clientEmail && (
+              <div className="flex items-baseline gap-1 pt-0.5">
+                <span className="text-[#555] min-w-[55px]">Email:</span>
+                <span className="border-b border-dotted border-[#999] flex-1 pb-0.5 min-h-[16px]">{clientEmail}</span>
+              </div>
+            )}
             {referredBy && (
               <div className="flex items-baseline gap-1 pt-0.5">
                 <span className="text-[#6b1a1a] font-semibold min-w-[100px]">{referredByLabel}:</span>
@@ -233,7 +241,7 @@ export function CorporateMaroonInvoiceTemplate({
 
         {/* Ship To */}
         <div className="space-y-1 pl-3 border-l border-[#d9cfb8]">
-          <div className="text-[#6b1a1a] font-black tracking-wider uppercase text-[10px]">SHIP TO {isShipSameAsBill ? "" : "(if different)"}</div>
+          <div className="text-[#6b1a1a] font-black tracking-wider uppercase text-[10px]">{type === "bill" ? "SHIP FROM" : "SHIP TO"} {isShipSameAsBill ? "" : "(if different)"}</div>
           <div className="space-y-0.5 text-[#222]">
             {shipToName && (
               <div className="flex items-baseline gap-1">
@@ -257,10 +265,12 @@ export function CorporateMaroonInvoiceTemplate({
                 </div>
               </div>
             )}
-            <div className="flex items-baseline gap-1 pt-0.5">
-              <span className="text-[#555] min-w-[100px]">Place of Supply:</span>
-              <span className="font-medium border-b border-dotted border-[#999] flex-1 pb-0.5 min-h-[16px]">{placeOfSupply}</span>
-            </div>
+            {shipToEmail && (
+              <div className="flex items-baseline gap-1 pt-0.5">
+                <span className="text-[#555] min-w-[55px]">Email:</span>
+                <span className="border-b border-dotted border-[#999] flex-1 pb-0.5 min-h-[16px]">{shipToEmail}</span>
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -344,16 +354,10 @@ export function CorporateMaroonInvoiceTemplate({
               )}
             </div>
           )}
-
-          <div className="text-[10px] text-[#333] space-y-0.5">
-            <span className="font-bold text-[#222] block">Amount in words:</span>
-            <div className="italic text-[#444] border-b border-dotted border-[#999] pb-1 min-h-[20px]">
-              {words}
-            </div>
-          </div>
         </div>
 
         {/* Right: Totals Box with Maroon Banner */}
+        <div className="space-y-2">
         <div className="border border-[#d9cfb8] rounded-sm overflow-hidden text-[11px]">
           <div className="flex justify-between px-3 py-1.5 border-b border-[#d9cfb8]">
             <span className="text-[#555] font-medium">Subtotal</span>
@@ -435,6 +439,14 @@ export function CorporateMaroonInvoiceTemplate({
             <span>GRAND TOTAL</span>
             <span>Rs. {fmt(grandTotal)}</span>
           </div>
+        </div>
+
+        <div className="text-[10px] text-[#333] space-y-0.5 px-1">
+          <span className="font-bold text-[#222] block">Amount in words:</span>
+          <div className="italic text-[#444] border-b border-dotted border-[#999] pb-1 min-h-[20px]">
+            {words}
+          </div>
+        </div>
         </div>
       </div>
 

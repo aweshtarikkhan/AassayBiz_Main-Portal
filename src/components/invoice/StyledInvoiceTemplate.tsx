@@ -1,6 +1,6 @@
 import { InvoiceTotalsTable } from "./InvoiceTotalsTable";
 import { getAdaptiveCompanyNameStyle, splitCompanyNameIntoTwoLines } from "@/lib/document-templates";
-import { OrgSignatureVisual, resolveOrgLogoUrl, resolveDocumentMeta, resolvePaymentQrDetails, resolvePartyGst, resolveInvoiceBankDetails, PoweredByAassay } from "./OrgBrandingHelpers";
+import { OrgSignatureVisual, resolveOrgLogoUrl, resolveDocumentMeta, resolvePaymentQrDetails, resolvePartyGst, resolveInvoiceBankDetails, PoweredByAassay, formatInvoiceAddressState } from "./OrgBrandingHelpers";
 import { resolveLineTaxRate, computeDocumentTotals, computeLineFinancials } from "@/lib/invoiceCalculations";
 import { QRCodeSVG } from "qrcode.react";
 import { CorporateBlueInvoiceTemplate } from "./CorporateBlueInvoiceTemplate";
@@ -264,7 +264,7 @@ export function StyledInvoiceTemplate({ org, invoice, lines, fmt, type = "invoic
     try {
       const a = typeof org.address === "string" ? JSON.parse(org.address) : org.address;
       if (a?.street) addressLines.push(a.street);
-      const cityLine = [a?.city, a?.state, a?.zip].filter(Boolean).join(", ");
+      const cityLine = [a?.city, formatInvoiceAddressState(a?.state), a?.zip].filter(Boolean).join(", ");
       if (cityLine) addressLines.push(cityLine);
       if (a?.country) addressLines.push(a.country);
     } catch {}
@@ -278,23 +278,33 @@ export function StyledInvoiceTemplate({ org, invoice, lines, fmt, type = "invoic
         billToAddressLines.push(a);
       } else if (a && typeof a === "object") {
         if (a.street) billToAddressLines.push(a.street);
-        const cityLine = [a.city, a.state, a.zip].filter(Boolean).join(", ");
+        const cityLine = [a.city, formatInvoiceAddressState(a.state), a.zip].filter(Boolean).join(", ");
         if (cityLine) billToAddressLines.push(cityLine);
         if (a.country) billToAddressLines.push(a.country);
       }
     } catch {}
   }
 
+  const clientEmail =
+    (invoice?.metadata as any)?.client_email ||
+    (rawBillTo && typeof rawBillTo === "object" ? rawBillTo.email : "") ||
+    (typeof rawBillTo === "string" ? (() => { try { const p = JSON.parse(rawBillTo); return p?.email || ""; } catch { return ""; } })() : "") ||
+    (invoice?.clients as any)?.email ||
+    (invoice?.vendors as any)?.email ||
+    invoice?.client_email ||
+    "";
   const isShipSameAsBill = Boolean(snapshot.shipping_same_as_billing || org?.shipping_same_as_billing);
   const rawShipTo = isShipSameAsBill ? rawBillTo : (invoice?.shipping_address || (invoice?.clients as any)?.shipping_address);
   const shipToAddressLines: string[] = [];
   let shipToName = "";
   let shipToPhone = "";
+  let shipToEmail = "";
   let shipToGstin = "";
   if (isShipSameAsBill) {
     shipToName = clientName;
     shipToAddressLines.push(...billToAddressLines);
     shipToPhone = clientPhone;
+    shipToEmail = clientEmail;
     shipToGstin = clientGst;
   } else if (rawShipTo) {
     try {
@@ -304,10 +314,11 @@ export function StyledInvoiceTemplate({ org, invoice, lines, fmt, type = "invoic
       } else if (a && typeof a === "object") {
         if (a.name) shipToName = a.name;
         if (a.street) shipToAddressLines.push(a.street);
-        const cityLine = [a.city, a.state, a.zip].filter(Boolean).join(", ");
+        const cityLine = [a.city, formatInvoiceAddressState(a.state), a.zip].filter(Boolean).join(", ");
         if (cityLine) shipToAddressLines.push(cityLine);
         if (a.country) shipToAddressLines.push(a.country);
         if (a.phone || a.contact) shipToPhone = a.phone || a.contact;
+        if (a.email) shipToEmail = a.email;
         if (a.gstin || a.tax_number) shipToGstin = a.gstin || a.tax_number;
       }
     } catch {}
@@ -345,7 +356,7 @@ export function StyledInvoiceTemplate({ org, invoice, lines, fmt, type = "invoic
             <div key={i} style={{ fontSize: 11, color: "#3f3f46" }}>{l}</div>
           ))}
           {org?.phone && <div style={{ fontSize: 11, color: "#3f3f46" }}>Tel: {org.phone}</div>}
-          {org?.email && <div style={{ fontSize: 11, color: "#3f3f46" }}>{org.email}</div>}
+          {org?.email && <div style={{ fontSize: 11, color: "#3f3f46" }}>Email: {org.email}</div>}
           {org?.gst_enabled && org?.gst_number && (
             <div style={{ fontSize: 11, fontWeight: 600, marginTop: 4 }}>GSTIN: {org.gst_number}</div>
           )}
@@ -390,7 +401,7 @@ export function StyledInvoiceTemplate({ org, invoice, lines, fmt, type = "invoic
       {/* Bill To & Ship To */}
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 24, marginBottom: 20 }}>
         <div>
-          <div style={{ fontSize: 11, fontWeight: 700, color: accent, textTransform: "uppercase", letterSpacing: 0.5, marginBottom: 4 }}>Bill To</div>
+          <div style={{ fontSize: 11, fontWeight: 700, color: accent, textTransform: "uppercase", letterSpacing: 0.5, marginBottom: 4 }}>{type === "bill" ? "Bill From" : "Bill To"}</div>
           <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 2 }}>{clientName}</div>
           {billToAddressLines.map((l, i) => (
             <div key={i} style={{ fontSize: 11, color: "#3f3f46" }}>{l}</div>
@@ -403,8 +414,8 @@ export function StyledInvoiceTemplate({ org, invoice, lines, fmt, type = "invoic
           ) : ((invoice.clients as any)?.phone && (
             <div style={{ fontSize: 11, color: "#3f3f46" }}>Phone: {(invoice.clients as any).phone}</div>
           ))}
-          {(invoice.clients as any)?.email && (
-            <div style={{ fontSize: 11, color: "#3f3f46" }}>Email: {(invoice.clients as any).email}</div>
+          {clientEmail && (
+            <div style={{ fontSize: 11, color: "#3f3f46" }}>Email: {clientEmail}</div>
           )}
           {(org as any)?.pan_enabled && (invoice.clients as any)?.pan_number && (
             <div style={{ fontSize: 11, fontWeight: 600, marginTop: 2 }}>PAN: {(invoice.clients as any).pan_number}</div>
@@ -419,12 +430,13 @@ export function StyledInvoiceTemplate({ org, invoice, lines, fmt, type = "invoic
           </div>
         ) : (shipToAddressLines.length > 0 || shipToName) ? (
           <div>
-            <div style={{ fontSize: 11, fontWeight: 700, color: accent, textTransform: "uppercase", letterSpacing: 0.5, marginBottom: 4 }}>Ship To</div>
+            <div style={{ fontSize: 11, fontWeight: 700, color: accent, textTransform: "uppercase", letterSpacing: 0.5, marginBottom: 4 }}>{type === "bill" ? "Ship From" : "Ship To"}</div>
             {shipToName && <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 2 }}>{shipToName}</div>}
             {shipToAddressLines.map((l, i) => (
               <div key={i} style={{ fontSize: 11, color: "#3f3f46" }}>{l}</div>
             ))}
             {shipToPhone && <div style={{ fontSize: 11, color: "#3f3f46" }}>Phone: {shipToPhone}</div>}
+            {shipToEmail && <div style={{ fontSize: 11, color: "#3f3f46" }}>Email: {shipToEmail}</div>}
             {shipToGstin && <div style={{ fontSize: 11, fontWeight: 600, marginTop: 4 }}>GSTIN: {shipToGstin}</div>}
           </div>
         ) : null}

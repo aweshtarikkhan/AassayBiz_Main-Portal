@@ -1,6 +1,6 @@
 import React from "react";
 import { resolveLineTaxRate } from "@/lib/invoiceCalculations";
-import { PoweredByAassay, resolvePartyGst } from "./OrgBrandingHelpers";
+import { PoweredByAassay, resolvePartyGst, formatInvoiceAddressState } from "./OrgBrandingHelpers";
 
 interface PosDetailedInvoiceTemplateProps {
   org: any;
@@ -36,11 +36,11 @@ export function PosDetailedInvoiceTemplate({
     try {
       const a = typeof org.address === "string" ? JSON.parse(org.address) : org.address;
       if (a?.street) addressLines.push(a.street);
-      const cityLine = [a?.city, a?.state, a?.zip].filter(Boolean).join(", ");
+      const cityLine = [a?.city, formatInvoiceAddressState(a?.state), a?.zip].filter(Boolean).join(", ");
       if (cityLine) addressLines.push(cityLine);
     } catch {}
   }
-  const orgAddressStr = addressLines.length > 0 ? addressLines.join(", ") : (org?.city ? `${org.city}, ${org?.state || ""}` : "");
+  const orgAddressStr = addressLines.length > 0 ? addressLines.join(", ") : (org?.city ? [org.city, formatInvoiceAddressState(org?.state)].filter(Boolean).join(", ") : "");
 
   // Totals & Quantities
   const totalQty = lines.reduce((acc, l) => acc + Number(l.quantity || 1), 0);

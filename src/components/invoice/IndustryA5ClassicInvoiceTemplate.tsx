@@ -1,5 +1,5 @@
 import React from "react";
-import { OrgSignatureVisual, resolveOrgLogoUrl, resolveDocumentMeta, resolvePartyGst, resolveInvoiceBankDetails, PoweredByAassay } from "./OrgBrandingHelpers";
+import { OrgSignatureVisual, resolveOrgLogoUrl, resolveDocumentMeta, resolvePartyGst, resolveInvoiceBankDetails, PoweredByAassay, formatInvoiceAddressState } from "./OrgBrandingHelpers";
 import { Phone, MapPin, Globe } from "lucide-react";
 import { computeDocumentTotals } from "@/lib/invoiceCalculations";
 
@@ -56,7 +56,7 @@ export function IndustryA5ClassicInvoiceTemplate({
     if (typeof obj === "string") return { street: obj, cityLine: "" };
     if (typeof obj !== "object") return { street: "", cityLine: "" };
     const street = obj.street || obj.address || "";
-    const cityParts = [obj.city, obj.state, obj.zip || obj.postal_code || obj.pincode].filter(Boolean);
+    const cityParts = [obj.city, formatInvoiceAddressState(obj.state), obj.zip || obj.postal_code || obj.pincode].filter(Boolean);
     return { street, cityLine: cityParts.join(", ") };
   };
 
@@ -71,11 +71,11 @@ export function IndustryA5ClassicInvoiceTemplate({
     try {
       const a = typeof org.address === "string" ? JSON.parse(org.address) : org.address;
       if (a?.street) addressLines.push(a.street);
-      const cityLine = [a?.city, a?.state, a?.zip].filter(Boolean).join(", ");
+      const cityLine = [a?.city, formatInvoiceAddressState(a?.state), a?.zip].filter(Boolean).join(", ");
       if (cityLine) addressLines.push(cityLine);
     } catch {}
   }
-  const orgAddressStr = addressLines.length > 0 ? addressLines.join(", ") : (org?.city ? `${org.city}, ${org?.state || ""}` : "Your Address, City, State, ZIP Code");
+  const orgAddressStr = addressLines.length > 0 ? addressLines.join(", ") : (org?.city ? [org.city, formatInvoiceAddressState(org?.state)].filter(Boolean).join(", ") : "Your Address, City, State, ZIP Code");
 
   const extractCity = (addr: any) => {
     if (!addr) return "";
@@ -193,7 +193,7 @@ export function IndustryA5ClassicInvoiceTemplate({
         {/* Left: INVOICE TO */}
         <div className="pr-2 border-r border-slate-200 space-y-0.5 text-[9.5px]">
           <div className="font-black text-[10px] text-black uppercase tracking-wider mb-1">
-            INVOICE TO
+            {type === "bill" ? "BILL FROM" : "INVOICE TO"}
           </div>
           <div className="font-bold text-slate-900 text-[11px]">
             {clientName || "Walk-in Customer"}
@@ -229,7 +229,7 @@ export function IndustryA5ClassicInvoiceTemplate({
         {/* Right: SHIP TO */}
         <div className="pl-1 space-y-0.5 text-[9.5px]">
           <div className="font-black text-[10px] text-black uppercase tracking-wider mb-1">
-            SHIP TO
+            {type === "bill" ? "SHIP FROM" : "SHIP TO"}
           </div>
           <div className="font-bold text-slate-900 text-[11px]">
             {clientName || "Shipping Destination"}

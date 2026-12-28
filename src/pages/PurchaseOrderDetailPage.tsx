@@ -108,35 +108,90 @@ export default function PurchaseOrderDetailPage() {
   const mappedPoForTemplate = useMemo(() => {
     if (!po) return null;
     const vendor = po.vendors;
+    let baseNotes = po.notes || "";
+    let extraData: any = {};
+    if (typeof baseNotes === "string" && baseNotes.includes("---EXTRA_DATA---")) {
+      const parts = baseNotes.split("---EXTRA_DATA---");
+      baseNotes = (parts[0] || "").trim();
+      for (let i = parts.length - 1; i >= 1; i--) {
+        try {
+          const parsed = JSON.parse(parts[i].trim());
+          if (parsed && typeof parsed === "object") {
+            extraData = parsed;
+            break;
+          }
+        } catch {}
+      }
+    }
+    const meta = po.metadata && typeof po.metadata === "object" ? po.metadata : {};
+    const displayOpts = extraData.displayOptions || {};
+    const showTerms = displayOpts.showTerms ?? extraData.showTerms ?? meta.showTerms ?? true;
+    const showNotes = displayOpts.showNotes ?? extraData.showNotes ?? meta.showNotes ?? true;
+    const showBank = displayOpts.includeBankDetails ?? extraData.includeBankDetails ?? meta.includeBankDetails ?? true;
+
+    const vendorName = vendor?.display_name || vendor?.name || "";
+    const vendorBillingAddr = vendor?.billing_address || (vendor as any)?.address || po.billing_address || null;
+    const vendorShippingAddr = vendor?.shipping_address || po.shipping_address || null;
+    const vendorGst = vendor?.gstin || vendor?.tax_number || "";
+    const vendorEmail = vendor?.email || "";
+    const vendorPhone = vendor?.phone || (vendor as any)?.mobile || "";
+    const resolvedDueDate = po.expected_date || po.delivery_date || po.due_date || null;
+
     return {
       ...po,
+      notes: baseNotes,
       invoice_number: po.po_number,
       po_date: po.po_date,
       issue_date: po.po_date,
-      due_date: po.delivery_date || po.due_date,
+      delivery_date: resolvedDueDate,
+      due_date: resolvedDueDate,
+      billing_address: vendorBillingAddr,
+      shipping_address: vendorShippingAddr,
+      client_name: vendorName,
+      client_gst: vendorGst,
+      client_email: vendorEmail,
+      client_phone: vendorPhone,
       total_tax: po.tax_total || po.tax_amount || 0,
       tax_total: po.tax_total || po.tax_amount || 0,
-      total_discount: Number(po.discount || po.total_discount || 0),
-      discount_total: Number(po.discount || po.total_discount || 0),
-      adjustment: Number(po.adjustment || 0),
-      adjustment_name: po.adjustment_name || "Adjustment",
-      shipping_charge: Number(po.shipping_charge || 0),
-      tds_tcs_applicable: Boolean(po.tds_tcs_applicable),
-      tds_tcs_type: po.tds_tcs_type || "tds",
-      tds_tcs_rate: Number(po.tds_tcs_rate || 0),
-      tds_tcs_amount: Number(po.tds_tcs_amount || 0),
+      total_discount: Number(po.discount || po.total_discount || extraData.discount || 0),
+      discount_total: Number(po.discount || po.total_discount || extraData.discount || 0),
+      adjustment: Number(po.adjustment ?? extraData.adjustment ?? 0),
+      adjustment_name: po.adjustment_name || extraData.adjustment_name || "Adjustment",
+      shipping_charge: Number(po.shipping_charge ?? extraData.shipping_charge ?? 0),
+      tds_tcs_applicable: Boolean(po.tds_tcs_applicable ?? extraData.tds_tcs_applicable),
+      tds_tcs_type: po.tds_tcs_type || extraData.tds_tcs_type || "tds",
+      tds_tcs_rate: Number(po.tds_tcs_rate ?? extraData.tds_tcs_rate ?? 0),
+      tds_tcs_amount: Number(po.tds_tcs_amount ?? extraData.tds_tcs_amount ?? 0),
+      metadata: {
+        ...meta,
+        show_terms: showTerms,
+        show_notes: showNotes,
+        include_bank_details: showBank,
+        show_bank_details: showBank,
+      },
       vendors: vendor
-        ? { ...vendor, tax_number: vendor.gstin || vendor.tax_number || "" }
+        ? {
+            ...vendor,
+            tax_number: vendorGst,
+            gstin: vendorGst,
+            billing_address: vendorBillingAddr,
+            address: vendorBillingAddr,
+            shipping_address: vendorShippingAddr,
+            email: vendorEmail,
+            phone: vendorPhone,
+          }
         : undefined,
       clients: {
-        display_name: vendor?.display_name || vendor?.name || "",
-        company_name: vendor?.company_name || vendor?.display_name || vendor?.name || "",
-        name: vendor?.display_name || vendor?.name || "",
-        tax_number: vendor?.gstin || "",
-        gstin: vendor?.gstin || "",
-        billing_address: vendor?.billing_address || "",
-        email: vendor?.email || "",
-        phone: vendor?.phone || ""
+        display_name: vendorName,
+        company_name: vendor?.company_name || vendorName,
+        name: vendorName,
+        tax_number: vendorGst,
+        gstin: vendorGst,
+        billing_address: vendorBillingAddr,
+        address: vendorBillingAddr,
+        shipping_address: vendorShippingAddr,
+        email: vendorEmail,
+        phone: vendorPhone
       }
     };
   }, [po]);

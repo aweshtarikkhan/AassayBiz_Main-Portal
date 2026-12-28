@@ -1,5 +1,5 @@
 import { InvoiceTotalsTable } from "./InvoiceTotalsTable";
-import { OrgSignatureVisual, resolveOrgLogoUrl, resolveDocumentMeta, resolvePaymentQrDetails, resolvePartyGst, resolveInvoiceBankDetails, PoweredByAassay } from "./OrgBrandingHelpers";
+import { OrgSignatureVisual, resolveOrgLogoUrl, resolveDocumentMeta, resolvePaymentQrDetails, resolvePartyGst, resolveInvoiceBankDetails, PoweredByAassay, formatInvoiceAddressState } from "./OrgBrandingHelpers";
 import { getAdaptiveCompanyNameStyle, splitCompanyNameIntoTwoLines } from "@/lib/document-templates";
 import { resolveLineTaxRate, computeDocumentTotals, computeLineFinancials } from "@/lib/invoiceCalculations";
 import { useMemo } from "react";
@@ -57,12 +57,32 @@ export function ProfessionalNavyInvoiceTemplate({
   const ewayBillNo = (invoice as any)?.eway_bill_no || (invoice?.metadata as any)?.eway_bill_no;
   const ewayVehicleNo = (invoice as any)?.eway_vehicle_no || (invoice?.metadata as any)?.eway_vehicle_no;
   const clientGst = resolvePartyGst(invoice);
+  const parsedBillAddrObj = (() => {
+    const raw = invoice?.billing_address;
+    if (!raw) return {};
+    if (typeof raw === "object") return raw;
+    try {
+      const p = JSON.parse(raw);
+      return p && typeof p === "object" ? p : {};
+    } catch {
+      return {};
+    }
+  })();
   const clientPhone =
     (invoice?.metadata as any)?.client_mobile ||
-    (invoice?.billing_address && typeof invoice.billing_address === "object" ? invoice.billing_address.phone : "") ||
+    parsedBillAddrObj?.phone ||
+    parsedBillAddrObj?.contact ||
     (invoice.clients as any)?.phone ||
+    (invoice.clients as any)?.mobile ||
     (invoice.vendors as any)?.phone ||
     invoice.client_phone ||
+    "";
+  const clientEmail =
+    (invoice?.metadata as any)?.client_email ||
+    parsedBillAddrObj?.email ||
+    (invoice.clients as any)?.email ||
+    (invoice.vendors as any)?.email ||
+    invoice.client_email ||
     "";
   const { number, formattedDate, formattedDueDate, hideDueDate } = resolveDocumentMeta(invoice, type);
   const qrDetails = resolvePaymentQrDetails(org, invoice, type);
@@ -77,7 +97,7 @@ export function ProfessionalNavyInvoiceTemplate({
       // Support for structured shipping fields
       if (a?.name) res.push("Name: " + a.name);
       if (a?.street) res.push(a.street);
-      const cityLine = [a?.city, a?.state, a?.zip].filter(Boolean).join(", ");
+      const cityLine = [a?.city, formatInvoiceAddressState(a?.state), a?.zip].filter(Boolean).join(", ");
       if (cityLine) res.push(cityLine);
       if (a?.country) res.push(a.country);
       if (a?.contact) res.push("Contact: " + a.contact);
@@ -94,49 +114,52 @@ export function ProfessionalNavyInvoiceTemplate({
       const a = typeof addr === "string" ? JSON.parse(addr) : addr;
       const res: string[] = [];
       if (a?.street) res.push(a.street);
-      const cityLine = [a?.city, a?.state, a?.zip].filter(Boolean).join(", ");
+      const cityLine = [a?.city, formatInvoiceAddressState(a?.state), a?.zip].filter(Boolean).join(", ");
       if (cityLine) res.push(cityLine);
       if (a?.country) res.push(a.country);
       return res;
     } catch {
-      return [String(invoice.billing_address)];
+      return [String(addr)];
     }
-  }, [invoice?.billing_address]);
+  }, [invoice?.billing_address, invoice?.clients, invoice?.vendors]);
 
   const isShipSameAsBill = Boolean(snapshot.shipping_same_as_billing || org?.shipping_same_as_billing);
 
-  const { shipToAddressLines, shipToName, shipToGst, shipToPhone } = useMemo(() => {
+  const { shipToAddressLines, shipToName, shipToGst, shipToPhone, shipToEmail } = useMemo(() => {
     if (isShipSameAsBill) {
       return {
         shipToAddressLines: billToAddressLines,
         shipToName: clientName,
         shipToGst: clientGst,
         shipToPhone: clientPhone,
+        shipToEmail: clientEmail,
       };
     }
     const addr = invoice?.shipping_address || (invoice.clients as any)?.shipping_address;
-    if (!addr) return { shipToAddressLines: [], shipToName: "", shipToGst: "", shipToPhone: "" };
+    if (!addr) return { shipToAddressLines: [], shipToName: "", shipToGst: "", shipToPhone: "", shipToEmail: "" };
     try {
       const a = typeof addr === "string" ? JSON.parse(addr) : addr;
       const res: string[] = [];
       let name = "";
       let phone = "";
+      let email = "";
       let gst = "";
       if (a && typeof a === "object") {
         if (a.name) name = a.name;
         if (a.street) res.push(a.street);
-        const cityLine = [a.city, a.state, a.zip].filter(Boolean).join(", ");
+        const cityLine = [a.city, formatInvoiceAddressState(a.state), a.zip].filter(Boolean).join(", ");
         if (cityLine) res.push(cityLine);
         if (a.country) res.push(a.country);
         if (a.phone || a.contact) phone = String(a.phone || a.contact);
+        if (a.email) email = String(a.email);
         if (a.gstin || a.tax_number) gst = String(a.gstin || a.tax_number);
-        return { shipToAddressLines: res, shipToName: name || clientName, shipToGst: gst, shipToPhone: phone };
+        return { shipToAddressLines: res, shipToName: name || clientName, shipToGst: gst, shipToPhone: phone, shipToEmail: email };
       }
-      return { shipToAddressLines: [String(addr)], shipToName: clientName, shipToGst: "", shipToPhone: "" };
+      return { shipToAddressLines: [String(addr)], shipToName: clientName, shipToGst: "", shipToPhone: "", shipToEmail: "" };
     } catch {
-      return { shipToAddressLines: [String(addr)], shipToName: clientName, shipToGst: "", shipToPhone: "" };
+      return { shipToAddressLines: [String(addr)], shipToName: clientName, shipToGst: "", shipToPhone: "", shipToEmail: "" };
     }
-  }, [invoice?.shipping_address, isShipSameAsBill, clientName, billToAddressLines, clientGst, clientPhone]);
+  }, [invoice?.shipping_address, isShipSameAsBill, clientName, billToAddressLines, clientGst, clientPhone, clientEmail]);
 
   const getTitleText = (t: string) => {
     if (t === "estimate") return "QUOTATION";
@@ -342,12 +365,14 @@ export function ProfessionalNavyInvoiceTemplate({
       <div style={{ display: "flex", gap: 15, marginBottom: 15 }}>
         <div style={{ flex: 1, border: "1px solid " + grayBorder, borderRadius: 6, overflow: "hidden" }}>
           <div style={{ backgroundColor: navy, color: "white", padding: "7px 12px", fontSize: 11, fontWeight: 700, lineHeight: 1.2, display: "flex", alignItems: "center" }}>
-            BILL TO
+            {type === "bill" ? "BILL FROM" : "BILL TO"}
           </div>
           <div style={{ padding: "12px", display: "flex", justifyContent: "space-between" }}>
             <div style={{ fontSize: 11, lineHeight: 1.6 }}>
               <div style={{ fontSize: 12, fontWeight: 700, color: darkBlue, marginBottom: 4 }}>{clientName}</div>
               {billToAddressLines.map((line, i) => <div key={i}>{line}</div>)}
+              {clientPhone && <div style={{ marginTop: 2 }}>Phone: {clientPhone}</div>}
+              {clientEmail && <div style={{ marginTop: 2 }}>Email: {clientEmail}</div>}
               {referredBy && (
                 <div style={{ display: "flex", marginTop: 4, color: navy, fontWeight: 700 }}>
                   <span style={{ marginRight: 4 }}>{referredByLabel}:</span>
@@ -367,13 +392,14 @@ export function ProfessionalNavyInvoiceTemplate({
         {shipToAddressLines.length > 0 && (
           <div style={{ flex: 1, border: "1px solid " + grayBorder, borderRadius: 6, overflow: "hidden" }}>
             <div style={{ backgroundColor: navy, color: "white", padding: "7px 12px", fontSize: 11, fontWeight: 700, lineHeight: 1.2, display: "flex", alignItems: "center" }}>
-              SHIP TO
+              {type === "bill" ? "SHIP FROM" : "SHIP TO"}
             </div>
             <div style={{ padding: "12px", display: "flex", justifyContent: "space-between" }}>
               <div style={{ fontSize: 11, lineHeight: 1.6 }}>
                 <div style={{ fontSize: 12, fontWeight: 700, color: darkBlue, marginBottom: 4 }}>{shipToName || clientName}</div>
                 {shipToAddressLines.map((line, i) => <div key={i}>{line}</div>)}
                 {shipToPhone && <div style={{ marginTop: 2 }}>Phone: {shipToPhone}</div>}
+                {shipToEmail && <div style={{ marginTop: 2 }}>Email: {shipToEmail}</div>}
                 {hasGst && shipToGst && (
                   <div style={{ display: "flex", marginTop: 4 }}>
                     <span style={{ fontWeight: 600, marginRight: 4 }}>GSTIN:</span>

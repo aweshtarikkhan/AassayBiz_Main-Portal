@@ -246,6 +246,20 @@ export default function BillDetailPage() {
     const showBank = extraData.includeBankDetails ?? meta.includeBankDetails ?? (billPref.bill_pdf_show_bank_details !== false);
     const showSig = extraData.showSignature ?? meta.showSignature ?? (billPref.bill_pdf_show_signature !== false);
 
+    const vendorBillingAddr =
+      vendor?.billing_address ||
+      (vendor as any)?.address ||
+      (bill as any)?.billing_address ||
+      (bill as any)?.vendor_address ||
+      null;
+    const vendorShippingAddr =
+      vendor?.shipping_address ||
+      (bill as any)?.shipping_address ||
+      null;
+    const vendorGst = vendor?.gstin || vendor?.tax_number || (bill as any)?.vendor_gstin || "";
+    const vendorEmail = vendor?.email || (bill as any)?.vendor_email || "";
+    const vendorPhone = vendor?.phone || (vendor as any)?.mobile || (bill as any)?.vendor_phone || "";
+
     const mapped = {
       ...bill,
       notes: baseNotes,
@@ -253,6 +267,12 @@ export default function BillDetailPage() {
       bill_number: bill.vendor_bill_number || bill.bill_number,
       bill_date: bill.bill_date,
       issue_date: bill.bill_date,
+      billing_address: vendorBillingAddr,
+      shipping_address: vendorShippingAddr,
+      client_name: vendorName,
+      client_gst: vendorGst,
+      client_email: vendorEmail,
+      client_phone: vendorPhone,
       total_tax: bill.tax_total || 0,
       tax_total: bill.tax_total || 0,
       total_discount: bill.discount_total || 0,
@@ -275,18 +295,26 @@ export default function BillDetailPage() {
       vendors: vendor
         ? {
             ...vendor,
-            tax_number: vendor.gstin || vendor.tax_number || (bill as any)?.vendor_gstin || "",
+            tax_number: vendorGst,
+            gstin: vendorGst,
+            billing_address: vendorBillingAddr,
+            address: vendorBillingAddr,
+            shipping_address: vendorShippingAddr,
+            email: vendorEmail,
+            phone: vendorPhone,
           }
         : undefined,
       clients: {
         display_name: vendorName,
         company_name: vendor?.company_name || vendorName,
         name: vendorName,
-        tax_number: vendor?.gstin || (bill as any)?.vendor_gstin,
-        gstin: vendor?.gstin || (bill as any)?.vendor_gstin,
-        billing_address: vendor?.billing_address || (bill as any)?.vendor_address,
-        email: vendor?.email,
-        phone: vendor?.phone
+        tax_number: vendorGst,
+        gstin: vendorGst,
+        billing_address: vendorBillingAddr,
+        address: vendorBillingAddr,
+        shipping_address: vendorShippingAddr,
+        email: vendorEmail,
+        phone: vendorPhone
       }
     };
 

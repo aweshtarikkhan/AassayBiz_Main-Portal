@@ -1,5 +1,5 @@
 import React from "react";
-import { OrgSignatureVisual, resolveOrgLogoUrl, resolvePartyGst, resolveInvoiceBankDetails, PoweredByAassay } from "./OrgBrandingHelpers";
+import { OrgSignatureVisual, resolveOrgLogoUrl, resolvePartyGst, resolveInvoiceBankDetails, PoweredByAassay, safeAddressString, formatInvoiceAddressState } from "./OrgBrandingHelpers";
 import { resolveLineTaxRate, computeDocumentTotals } from "@/lib/invoiceCalculations";
 
 interface IndustryA6MonochromeInvoiceTemplateProps {
@@ -53,9 +53,9 @@ export function IndustryA6MonochromeInvoiceTemplate({
     return "";
   };
 
-  const clientAddress = (parsedBillTo && typeof parsedBillTo === "object" ? [parsedBillTo.street, parsedBillTo.city, parsedBillTo.state, parsedBillTo.zip].filter(Boolean).join(", ") : null) || (invoice.clients as any)?.address || "";
+  const clientAddress = (parsedBillTo && typeof parsedBillTo === "object" ? [parsedBillTo.street, parsedBillTo.city, formatInvoiceAddressState(parsedBillTo.state), parsedBillTo.zip].filter(Boolean).join(", ") : null) || safeAddressString((invoice.clients as any)?.address || (invoice.vendors as any)?.address);
   const clientCity = (parsedBillTo && typeof parsedBillTo === "object" ? parsedBillTo.city : null) || extractCity(rawBillToObj) || (invoice.clients as any)?.city || "";
-  const clientState = (parsedBillTo && typeof parsedBillTo === "object" ? parsedBillTo.state : null) || (invoice.clients as any)?.state || "";
+  const clientState = formatInvoiceAddressState((parsedBillTo && typeof parsedBillTo === "object" ? parsedBillTo.state : null) || (invoice.clients as any)?.state || "");
   const clientGstin = resolvePartyGst(invoice, parsedBillTo);
 
   const referredBy = (invoice?.metadata as any)?.referred_by;
@@ -72,11 +72,11 @@ export function IndustryA6MonochromeInvoiceTemplate({
     try {
       const a = typeof org.address === "string" ? JSON.parse(org.address) : org.address;
       if (a?.street) addressLines.push(a.street);
-      const cityLine = [a?.city, a?.state, a?.zip].filter(Boolean).join(", ");
+      const cityLine = [a?.city, formatInvoiceAddressState(a?.state), a?.zip].filter(Boolean).join(", ");
       if (cityLine) addressLines.push(cityLine);
     } catch {}
   }
-  const orgAddressStr = addressLines.length > 0 ? addressLines.join(", ") : (org?.city ? `${org.city}, ${org?.state || ""}` : "123, Business Park, Main Road");
+  const orgAddressStr = addressLines.length > 0 ? addressLines.join(", ") : (org?.city ? [org.city, formatInvoiceAddressState(org?.state)].filter(Boolean).join(", ") : "123, Business Park, Main Road");
 
   // Totals
   const effectiveIsInterstate = isInterstate || (invoice.clients as any)?.is_interstate;
@@ -174,7 +174,7 @@ export function IndustryA6MonochromeInvoiceTemplate({
       {/* Bill To Section */}
       <div className="mb-2 text-[7.5px] leading-tight">
         <div className="inline-block bg-black text-white text-[7.5px] font-bold px-2 py-0.5 rounded-full mb-1 uppercase tracking-wider">
-          Bill To:
+          {type === "bill" ? "Bill From:" : "Bill To:"}
         </div>
         <div className="space-y-0.5 pl-1 text-neutral-800">
           <div className="flex items-baseline gap-1">

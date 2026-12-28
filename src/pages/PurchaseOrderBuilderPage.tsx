@@ -164,8 +164,29 @@ export default function PurchaseOrderBuilderPage() {
         setPoDate(po.po_date);
         setExpectedDate(po.expected_date || "");
       }
-      setNotes(po.notes || "");
+      let cleanNotes = po.notes || "";
+      let extraData: any = {};
+      if (typeof cleanNotes === "string" && cleanNotes.includes("---EXTRA_DATA---")) {
+        const parts = cleanNotes.split("---EXTRA_DATA---");
+        cleanNotes = (parts[0] || "").trim();
+        for (let i = parts.length - 1; i >= 1; i--) {
+          try {
+            const parsed = JSON.parse(parts[i].trim());
+            if (parsed && typeof parsed === "object") {
+              extraData = parsed;
+              break;
+            }
+          } catch {}
+        }
+      }
+      setNotes(cleanNotes);
       setTerms(po.terms || "");
+      if (extraData.displayOptions) {
+        if (typeof extraData.displayOptions.showNotes === "boolean") setShowNotes(extraData.displayOptions.showNotes);
+        if (typeof extraData.displayOptions.showTerms === "boolean") setShowTerms(extraData.displayOptions.showTerms);
+        if (typeof extraData.displayOptions.includeBankDetails === "boolean") setIncludeBankDetails(extraData.displayOptions.includeBankDetails);
+        if (typeof extraData.displayOptions.autoRoundOff === "boolean") setAutoRoundOff(extraData.displayOptions.autoRoundOff);
+      }
       const isTdsTcsOn = Boolean(
         po.tds_tcs_applicable ||
         (po.metadata as any)?.tds_tcs_applicable ||
@@ -380,13 +401,14 @@ export default function PurchaseOrderBuilderPage() {
         }
       };
       
+      const baseNotes = (notes || "").split("---EXTRA_DATA---")[0].trim();
       const payload: any = {
         org_id: org.id, vendor_id: vendorId,
         po_number: poNumber, po_date: poDate, expected_date: expectedDate || null,
         status, subtotal: totals.sub, tax_amount: totals.totalTax, 
         total: totals.total,
         currency: (org as any)?.currency || "INR", 
-        notes: (notes || "") + "\n\n---EXTRA_DATA---\n" + JSON.stringify(extraData), 
+        notes: (baseNotes ? baseNotes + "\n\n" : "") + "---EXTRA_DATA---\n" + JSON.stringify(extraData), 
         terms: terms || null,
       };
       let poId = id;

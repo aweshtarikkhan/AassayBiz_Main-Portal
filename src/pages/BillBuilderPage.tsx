@@ -35,7 +35,7 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { AddVendorDialog } from "@/components/shared/AddVendorDialog";
-import { openWhatsappShare } from "@/lib/share";
+import { openWhatsappShare } from "@/lib/whatsapp";
 import { ItemFormDialog } from "@/components/shared/ItemFormDialog";
 import { useSubscription } from "@/hooks/use-subscription";
 import { hasUnlimitedBills, canSendDirectEmailOrWhatsApp, normalizePlanKey } from "@/lib/subscription";
@@ -193,8 +193,9 @@ function SortableLineItem({
   };
 
   const filteredItems = useMemo(() => {
-    if (!line.name.trim()) return items;
-    return items.filter((i: any) => i.name.toLowerCase().includes(line.name.toLowerCase()));
+    const q = (line.name || "").trim();
+    if (!q) return items;
+    return items.filter((i: any) => (i.name || "").toLowerCase().includes(q.toLowerCase()));
   }, [line.name, items]);
 
   const fmt = (n: number) =>
@@ -294,7 +295,7 @@ function SortableLineItem({
               </a>
               <span className="text-[10px] text-muted-foreground">• Existing Catalog Item</span>
             </div>
-          ) : line.name.trim() ? (
+          ) : (line.name || "").trim() ? (
             <div className="text-[10px] text-amber-600 dark:text-amber-400 font-medium pt-0.5">
               ✨ Will auto-create in Items &amp; Inventory on save
             </div>
@@ -916,7 +917,7 @@ export default function BillBuilderPage() {
         setLines(lineData.map((l) => ({
           id: duplicateId ? crypto.randomUUID() : l.id,
           item_id: l.item_id,
-          name: l.name,
+          name: l.name || l.description || "",
           description: l.description || "",
           unit: l.unit || "pcs",
           quantity: Number(l.quantity),
@@ -1181,34 +1182,12 @@ export default function BillBuilderPage() {
         }
       }
     // Auto-remove empty/blank lines before saving
-    const validLines = lines.filter((l) => l.name.trim() || l.rate > 0 || l.quantity > 0);
+    const validLines = lines.filter((l) => (l.name || "").trim() || l.rate > 0 || l.quantity > 0);
     if (!validLines.length) {
       toast({ title: "Add at least one line item", variant: "destructive" });
       return;
     }
     setLines(validLines);
-
-    // Non-blocking negative-stock warning (only when deducting)
-    if (deductStock) {
-      const restorePrev: Record<string, number> = {};
-      if (prevDeductStock && id) {
-        const { data: prev } = await supabase.from("bill_lines").select("item_id, quantity").eq("bill_id", id);
-        for (const p of prev || []) {
-          if (p.item_id) restorePrev[p.item_id] = (restorePrev[p.item_id] || 0) + Number(p.quantity || 0);
-        }
-      }
-      const warnings = await detectNegativeStock(
-        validLines.map((l) => ({ item_id: l.item_id, quantity: Number(l.quantity) || 1, name: l.name })),
-        { restorePrevQty: restorePrev }
-      );
-      if (warnings.length) {
-        toast({
-          title: "Low stock warning",
-          description: warnings.slice(0, 3).map((w) => `${w.name}: need ${w.requested}, have ${w.available}`).join(" • "),
-          variant: "destructive",
-        });
-      }
-    }
 
       const isModePaid = Boolean(paymentMode && paymentMode !== "unpaid" && paymentMode !== "none");
       const paidVal = isModePaid ? total : (id ? Number(amountPaid) : 0);
@@ -1261,7 +1240,7 @@ export default function BillBuilderPage() {
         tds_tcs_rate: cleanTdsTcsRate,
         round_off: finalAdjustment,
         tds_tcs_amount: tdsTcsAmount,
-        notes: (notes || "") + "\n\n---EXTRA_DATA---\n" + JSON.stringify(extraData),
+        notes: ((notes || "").split("---EXTRA_DATA---")[0].trim() ? (notes || "").split("---EXTRA_DATA---")[0].trim() + "\n\n" : "") + "---EXTRA_DATA---\n" + JSON.stringify(extraData),
         terms,
         grn_id: linkedGrnId || null,
       };
@@ -1399,7 +1378,7 @@ export default function BillBuilderPage() {
 
       // Insert lines
       const linePayloads = calculatedLines
-        .filter((l) => l.name.trim() || l.rate > 0)
+        .filter((l) => (l.name || "").trim() || l.rate > 0)
         .map((l, i) => ({
           bill_id: billId!,
           org_id: org!.id,
