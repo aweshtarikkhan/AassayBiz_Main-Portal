@@ -128,7 +128,7 @@ export function IndustryA6SlantInvoiceTemplate({
   const showBankSection = type !== "po" && resolvedBank.showBank && Boolean(bankName || accNo || ifsc);
 
   // Tax breakdown
-  const avgRate = lines.length > 0 ? lines[0]?.tax_rate || 18 : 18;
+  const avgRate = lines.length > 0 ? Number((lines[0]?.tax_rate && typeof lines[0].tax_rate === "object" ? lines[0].tax_rate.rate : lines[0]?.tax_rate) ?? lines[0]?.tax_percent ?? 18) : 18;
   const cgstAmount = !effectiveIsInterstate ? totalTaxAmt / 2 : 0;
   const sgstAmount = !effectiveIsInterstate ? totalTaxAmt / 2 : 0;
   const igstAmount = effectiveIsInterstate ? totalTaxAmt : 0;

@@ -167,7 +167,8 @@ export function CorporateBlueInvoiceTemplate({
   const taxGroupBreakdown = useMemo(() => {
     const map: Record<number, number> = {}; // rate % -> taxable amount
     for (const l of lines) {
-      const rate = Number(l.tax_rate || l.gst_rate || (l.tax_amount > 0 && l.amount > 0 ? Math.round((l.tax_amount / l.amount) * 100) : 0));
+      const rawTax = l.tax_rate && typeof l.tax_rate === "object" ? l.tax_rate.rate : l.tax_rate;
+      const rate = Number(rawTax || l.tax_rates?.rate || l.tax_percent || l.gst_rate || (l.tax_amount > 0 && l.amount > 0 ? Math.round((l.tax_amount / l.amount) * 100) : 0));
       const taxAmt = Number(l.tax_amount || 0);
       if (taxAmt > 0) {
         map[rate] = (map[rate] || 0) + taxAmt;

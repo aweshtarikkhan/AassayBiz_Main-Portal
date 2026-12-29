@@ -92,8 +92,9 @@ export function PosCleanInvoiceTemplate({
 
   // Also check lines if rates not yet found
   if (!cgstRate && !sgstRate && !igstRate && lines && lines.length > 0) {
-    const lineWithTax = lines.find((l) => (l.tax_rates && l.tax_rates.rate) || l.tax_rate);
-    const fullRate = Number(lineWithTax?.tax_rates?.rate || lineWithTax?.tax_rate || 0);
+    const lineWithTax = lines.find((l) => (l.tax_rates && l.tax_rates.rate) || l.tax_rate || l.tax_percent);
+    const rawRate = lineWithTax?.tax_rate && typeof lineWithTax.tax_rate === "object" ? lineWithTax.tax_rate.rate : lineWithTax?.tax_rate;
+    const fullRate = Number(lineWithTax?.tax_rates?.rate || rawRate || lineWithTax?.tax_percent || 0);
     if (fullRate > 0) {
       if (isInterstate) {
         igstRate = fullRate;

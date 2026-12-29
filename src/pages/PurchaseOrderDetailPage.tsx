@@ -94,7 +94,8 @@ export default function PurchaseOrderDetailPage() {
         description: (l.items?.name || l.name) && l.description && (l.items?.name || l.name) !== l.description
           ? l.description
           : (l.item_id ? (l.description !== (l.items?.name || l.name) ? l.description : "") : l.description),
-        tax_rate: { rate: tr, name: `GST ${tr}%` },
+        tax_rate: tr,
+        tax_rates: { rate: tr, name: `GST ${tr}%` },
         tax_percent: tr,
         tax_amount: taxAmt,
         rate: r,

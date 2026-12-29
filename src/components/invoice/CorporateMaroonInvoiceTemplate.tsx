@@ -305,7 +305,8 @@ export function CorporateMaroonInvoiceTemplate({
           <tbody className="divide-y divide-[#d9cfb8]">
             {lines.map((l, idx) => {
               const lineTotal = Number(l.quantity || 1) * Number(l.rate || 0);
-              const lineGst = l.tax_rate ?? (hasGst ? 18 : 0);
+              const rawTax = l.tax_rate && typeof l.tax_rate === "object" ? l.tax_rate.rate : (l.tax_rates && typeof l.tax_rates === "object" ? l.tax_rates.rate : l.tax_rate);
+              const lineGst = Number(rawTax ?? l.tax_percent ?? (hasGst ? 18 : 0)) || 0;
               return (
                 <tr key={idx} className="border-b border-[#d9cfb8] hover:bg-neutral-50/50">
                   <td className="py-2 px-2 text-center font-medium text-neutral-600 border-r border-[#d9cfb8]">{idx + 1}</td>
