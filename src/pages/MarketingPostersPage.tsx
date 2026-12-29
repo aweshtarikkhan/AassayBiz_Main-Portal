@@ -21,6 +21,7 @@ import html2canvas from "html2canvas";
 import { removeBackground } from '@imgly/background-removal';
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { ShareCampaignDialog } from "@/components/marketing/ShareCampaignDialog";
+import { formatInvoiceAddressState } from "@/components/invoice/OrgBrandingHelpers";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 
 type PosterTemplate = {
@@ -132,6 +133,11 @@ export const FESTIVAL_CALENDAR: Record<string, Record<number, [number, number]> 
   "New Year": [1, 1],
   "Makar Sankranti": [1, 14],
   "Republic Day": [1, 26],
+  "Maha Shivaratri": {
+    2026: [2, 14],
+    2027: [3, 6],
+    2028: [2, 23],
+  },
   "Holi": {
     2024: [3, 25],
     2025: [3, 14],
@@ -150,7 +156,45 @@ export const FESTIVAL_CALENDAR: Record<string, Record<number, [number, number]> 
     2029: [2, 15],
     2030: [2, 5],
   },
+  "Good Friday": {
+    2026: [4, 3],
+    2027: [3, 26],
+    2028: [4, 14],
+  },
+  "Ram Navami": {
+    2026: [3, 27],
+    2027: [4, 15],
+    2028: [4, 3],
+  },
+  "Mahavir Jayanti": {
+    2026: [4, 1],
+    2027: [4, 19],
+  },
+  "Bakrid": {
+    2026: [5, 27],
+    2027: [5, 17],
+  },
+  "Buddha Purnima": {
+    2026: [5, 1],
+    2027: [5, 20],
+  },
+  "Muharram": {
+    2026: [6, 25],
+    2027: [6, 15],
+  },
+  "Rath Yatra": {
+    2026: [7, 16],
+    2027: [7, 5],
+  },
+  "Guru Purnima": {
+    2026: [7, 29],
+    2027: [7, 18],
+  },
   "Independence Day": [8, 15],
+  "Eid-e-Milad": {
+    2026: [8, 26],
+    2027: [8, 15],
+  },
   "Raksha Bandhan": {
     2024: [8, 19],
     2025: [8, 9],
@@ -159,6 +203,10 @@ export const FESTIVAL_CALENDAR: Record<string, Record<number, [number, number]> 
     2028: [8, 5],
     2029: [8, 24],
     2030: [8, 13],
+  },
+  "Janmashtami": {
+    2026: [9, 4],
+    2027: [8, 25],
   },
   "Ganesh Chaturthi": {
     2024: [9, 7],
@@ -169,6 +217,10 @@ export const FESTIVAL_CALENDAR: Record<string, Record<number, [number, number]> 
     2029: [9, 11],
     2030: [9, 1],
   },
+  "Onam": {
+    2026: [8, 26],
+    2027: [9, 12],
+  },
   "Navratri": {
     2024: [10, 3],
     2025: [9, 22],
@@ -178,6 +230,7 @@ export const FESTIVAL_CALENDAR: Record<string, Record<number, [number, number]> 
     2029: [10, 8],
     2030: [9, 28],
   },
+  "Gandhi Jayanti": [10, 2],
   "Dussehra": {
     2024: [10, 12],
     2025: [10, 2],
@@ -187,6 +240,40 @@ export const FESTIVAL_CALENDAR: Record<string, Record<number, [number, number]> 
     2029: [10, 17],
     2030: [10, 6],
   },
+  "Karwa Chauth": {
+    2026: [10, 29],
+    2027: [10, 18],
+  },
+  "Dhanteras": {
+    2026: [11, 6],
+    2027: [10, 27],
+  },
+  "Bhai Dooj": {
+    2026: [11, 10],
+    2027: [10, 31],
+  },
+  "Chhath Puja": {
+    2026: [11, 15],
+    2027: [11, 4],
+  },
+  "Tulsi Vivah": {
+    2026: [11, 21],
+    2027: [11, 11],
+  },
+  "Dev Deepawali": {
+    2026: [11, 23],
+    2027: [11, 13],
+  },
+  "Guru Nanak Jayanti": {
+    2026: [11, 24],
+    2027: [11, 14],
+  },
+  "Gita Jayanti": {
+    2026: [12, 20],
+    2027: [12, 9],
+  },
+  "Christmas Eve": [12, 24],
+  "New Year's Eve": [12, 31],
 };
 
 export function getFestivalNextDate(festival: string, refDate: Date = new Date()): Date {
@@ -198,7 +285,7 @@ export function getFestivalNextDate(festival: string, refDate: Date = new Date()
     if (Array.isArray(cal)) {
       return new Date(y, cal[0] - 1, cal[1]);
     }
-    const tuple = (cal as Record<number, [number, number]>)[y] || (cal as Record<number, [number, number]>)[2026] || [10, 15];
+    const tuple = (cal as Record<number, [number, number]>)[y] || (cal as Record<number, [number, number]>)[2027] || [10, 15];
     return new Date(y, tuple[0] - 1, tuple[1]);
   };
 
@@ -409,7 +496,7 @@ export default function MarketingPostersPage() {
     const addr = (org as any)?.address;
     if (typeof addr === "string") address = addr;
     else if (typeof addr === "object" && addr !== null) {
-      address = [addr.street1, addr.street2, addr.city, addr.state, addr.zip].filter(Boolean).join(", ");
+      address = [addr.street1, addr.street2, addr.city, formatInvoiceAddressState(addr.state), addr.zip].filter(Boolean).join(", ");
     }
     const logoUrl = (org as any)?.logo_url || "";
 

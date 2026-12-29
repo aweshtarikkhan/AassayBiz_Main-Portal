@@ -70,24 +70,45 @@ interface Employee {
 interface AttRow { id?: string; employee_id: string; attendance_date: string; status: Status; }
 
 const INDIAN_FESTIVALS = [
-  { name: "Republic Day", date: "2026-01-26", type: "public" },
-  { name: "Maha Shivaratri", date: "2026-02-14", type: "public" },
-  { name: "Holi", date: "2026-03-04", type: "public" },
-  { name: "Ram Navami", date: "2026-03-27", type: "public" },
-  { name: "Mahavir Jayanti", date: "2026-04-01", type: "public" },
-  { name: "Good Friday", date: "2026-04-03", type: "public" },
-  { name: "Id-ul-Fitr", date: "2026-03-20", type: "public" },
-  { name: "Buddha Purnima", date: "2026-05-01", type: "public" },
-  { name: "Bakrid / Eid al Adha", date: "2026-05-27", type: "public" },
-  { name: "Muharram", date: "2026-06-25", type: "public" },
-  { name: "Independence Day", date: "2026-08-15", type: "public" },
-  { name: "Raksha Bandhan", date: "2026-08-28", type: "public" },
-  { name: "Janmashtami", date: "2026-09-04", type: "public" },
-  { name: "Gandhi Jayanti", date: "2026-10-02", type: "public" },
-  { name: "Dussehra", date: "2026-10-20", type: "public" },
-  { name: "Diwali", date: "2026-11-08", type: "public" },
-  { name: "Guru Nanak Jayanti", date: "2026-11-24", type: "public" },
-  { name: "Christmas", date: "2026-12-25", type: "public" }
+  { name: "New Year's Eve", date: "2026-12-31", type: "public" },
+  { name: "New Year's Day", date: "2027-01-01", type: "public" },
+  { name: "Makar Sankranti", date: "2027-01-14", type: "public" },
+  { name: "Republic Day", date: "2027-01-26", type: "public" },
+  { name: "Maha Shivaratri", date: "2027-03-06", type: "public" },
+  { name: "Id-ul-Fitr (Eid)", date: "2027-03-10", type: "public" },
+  { name: "Holi", date: "2027-03-22", type: "public" },
+  { name: "Good Friday", date: "2027-03-26", type: "public" },
+  { name: "Ram Navami", date: "2027-04-15", type: "public" },
+  { name: "Mahavir Jayanti", date: "2027-04-19", type: "public" },
+  { name: "Bakrid / Eid al Adha", date: "2027-05-17", type: "public" },
+  { name: "Buddha Purnima", date: "2027-05-20", type: "public" },
+  { name: "Muharram", date: "2027-06-15", type: "public" },
+  { name: "Rath Yatra", date: "2027-07-05", type: "public" },
+  { name: "Guru Purnima", date: "2027-07-18", type: "public" },
+  { name: "Independence Day", date: "2027-08-15", type: "public" },
+  { name: "Eid-e-Milad (Milad un-Nabi)", date: "2027-08-15", type: "public" },
+  { name: "Raksha Bandhan", date: "2027-08-17", type: "public" },
+  { name: "Janmashtami", date: "2027-08-25", type: "public" },
+  { name: "Ganesh Chaturthi", date: "2027-09-04", type: "public" },
+  { name: "Onam (Thiruvonam)", date: "2027-09-12", type: "public" },
+  { name: "Sharad Navratri", date: "2027-09-30", type: "public" },
+  { name: "Gandhi Jayanti", date: "2027-10-02", type: "public" },
+  { name: "Durga Ashtami", date: "2027-10-07", type: "public" },
+  { name: "Maha Navami", date: "2027-10-08", type: "public" },
+  { name: "Dussehra", date: "2027-10-09", type: "public" },
+  { name: "Karwa Chauth", date: "2027-10-18", type: "public" },
+  { name: "Dhanteras", date: "2027-10-27", type: "public" },
+  { name: "Diwali", date: "2027-10-29", type: "public" },
+  { name: "Govardhan Puja", date: "2027-10-30", type: "public" },
+  { name: "Bhai Dooj", date: "2027-10-31", type: "public" },
+  { name: "Chhath Puja", date: "2027-11-04", type: "public" },
+  { name: "Tulsi Vivah", date: "2027-11-11", type: "public" },
+  { name: "Dev Deepawali / Kartik Purnima", date: "2027-11-13", type: "public" },
+  { name: "Guru Nanak Jayanti", date: "2027-11-14", type: "public" },
+  { name: "Gita Jayanti", date: "2027-12-09", type: "public" },
+  { name: "Christmas Eve", date: "2027-12-24", type: "public" },
+  { name: "Christmas", date: "2027-12-25", type: "public" },
+  { name: "New Year's Eve", date: "2027-12-31", type: "public" }
 ];
 
 export default function AttendancePage() {
@@ -2718,32 +2739,45 @@ export default function AttendancePage() {
 
           <Card>
             <CardHeader>
-              <CardTitle>Standard Indian Festivals (2026)</CardTitle>
+              <CardTitle>Standard Indian Festivals (Upcoming)</CardTitle>
             </CardHeader>
             <CardContent className="max-h-[300px] overflow-auto border rounded-md p-0">
               <Table>
                 <TableBody>
-                  {INDIAN_FESTIVALS.map((fest, idx) => {
-                    const isAdded = holidays.some(h => h.date === fest.date && h.name === fest.name);
-                    return (
-                      <TableRow key={idx}>
-                        <TableCell>
-                          <div className="font-medium">{fest.name}</div>
-                          <div className="text-xs text-muted-foreground">{safeFormatDate(fest.date, "MMM dd, yyyy")}</div>
-                        </TableCell>
-                        <TableCell className="text-right">
-                          <Button 
-                            variant={isAdded ? "secondary" : "outline"} 
-                            size="sm" 
-                            disabled={isAdded}
-                            onClick={() => addHoliday(fest)}
-                          >
-                            {isAdded ? "Added" : "Add"}
-                          </Button>
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })}
+                  {(() => {
+                    const todayStr = format(new Date(), "yyyy-MM-dd");
+                    const upcomingFestivals = INDIAN_FESTIVALS.filter((fest) => fest.date >= todayStr);
+                    if (upcomingFestivals.length === 0) {
+                      return (
+                        <TableRow>
+                          <TableCell className="text-center text-sm text-muted-foreground py-6">
+                            No upcoming festivals remaining in the current list.
+                          </TableCell>
+                        </TableRow>
+                      );
+                    }
+                    return upcomingFestivals.map((fest) => {
+                      const isAdded = holidays.some(h => h.date === fest.date && h.name === fest.name);
+                      return (
+                        <TableRow key={`${fest.date}-${fest.name}`}>
+                          <TableCell>
+                            <div className="font-medium">{fest.name}</div>
+                            <div className="text-xs text-muted-foreground">{safeFormatDate(fest.date, "MMM dd, yyyy")}</div>
+                          </TableCell>
+                          <TableCell className="text-right">
+                            <Button
+                              variant={isAdded ? "secondary" : "outline"}
+                              size="sm"
+                              disabled={isAdded}
+                              onClick={() => addHoliday(fest)}
+                            >
+                              {isAdded ? "Added" : "Add"}
+                            </Button>
+                          </TableCell>
+                        </TableRow>
+                      );
+                    });
+                  })()}
                 </TableBody>
               </Table>
             </CardContent>
