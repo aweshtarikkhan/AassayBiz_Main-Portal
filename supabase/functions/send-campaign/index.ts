@@ -98,6 +98,18 @@ Deno.serve(async (req) => {
       .single();
     if (cErr || !campaign) throw new Error(cErr?.message || "Campaign not found");
 
+    const { data: orgRow } = await supabase
+      .from("organizations")
+      .select("name, logo_url, email, phone, address")
+      .eq("id", campaign.org_id)
+      .maybeSingle();
+    const orgName = orgRow?.name || "Our Company";
+    const orgLogoUrl = orgRow?.logo_url || "";
+    const orgTagline =
+      (orgRow?.address && typeof orgRow.address === "object" && typeof (orgRow.address as any).tagline === "string"
+        ? (orgRow.address as any).tagline.trim()
+        : "");
+
     await supabase.from("campaigns").update({ status: "sending" }).eq("id", campaign_id);
 
     const { data: recipients } = await supabase
@@ -130,31 +142,74 @@ Deno.serve(async (req) => {
         } else if (campaign.channel === "sms") {
           providerId = await sendSms(r.to_address, body);
         } else if (campaign.channel === "email") {
-          const subject = campaign.template?.name || campaign.name || "Announcement from Aassay Biz";
-          const html = `
+          const subject = campaign.template?.subject || campaign.template?.name || campaign.name || `Announcement from ${orgName}`;
+          let tplMeta: Record<string, any> = {};
+          const metaMatch = body.match(/<!--AASSAY_TPL_META:([\s\S]*?)-->/);
+          if (metaMatch?.[1]) {
+            try {
+              tplMeta = JSON.parse(metaMatch[1].replace(/--\\>/g, "-->"));
+            } catch {}
+          }
+          const effectiveOrgName = (tplMeta.companyName || orgName || "Our Company").trim();
+          const effectiveTagline = (tplMeta.tagline ?? orgTagline ?? "").trim();
+          const effectiveImageUrl = String(tplMeta.imageUrl || "").trim();
+          const effectiveImageWidth = String(tplMeta.imageWidth || "100%").trim();
+          const imgBlock = effectiveImageUrl
+            ? `<div style="text-align:center;margin:16px 0;"><img src="${effectiveImageUrl}" alt="${effectiveOrgName}" style="width:${effectiveImageWidth};max-width:100%;height:auto;border-radius:8px;display:block;margin:0 auto;border:0;" /></div>`
+            : "";
+          const logoHtml = orgLogoUrl
+            ? `<img src="${orgLogoUrl}" alt="${effectiveOrgName}" style="max-height:48px;max-width:200px;width:auto;height:auto;display:block;object-fit:contain;margin:0 auto;" />`
+            : effectiveOrgName;
+
+          const rawRendered = body
+            .replace(/<!--AASSAY_TPL_META:[\s\S]*?-->/g, "")
+            .replaceAll("{{org_name}}", effectiveOrgName)
+            .replaceAll("{{company_name}}", effectiveOrgName)
+            .replaceAll("{{company_logo}}", orgLogoUrl)
+            .replaceAll("{{tagline}}", effectiveTagline)
+            .replaceAll("{{logo}}", logoHtml)
+            .replaceAll("{{image_url}}", effectiveImageUrl)
+            .replaceAll("{{image}}", imgBlock)
+            .replaceAll("{{IMAGE}}", imgBlock)
+            .trim();
+
+          const isSavedFullHtml = /<table[\s>]|<!doctype|<html|<div[\s>]/i.test(rawRendered);
+          const plainTextFallback = rawRendered
+            .replace(/<style[\s\S]*?<\/style>/gi, "")
+            .replace(/<script[\s\S]*?<\/script>/gi, "")
+            .replace(/<br\s*\/?>/gi, "\n")
+            .replace(/<\/p>/gi, "\n\n")
+            .replace(/<[^>]+>/g, " ")
+            .replace(/[ \t]+/g, " ")
+            .replace(/\n{3,}/g, "\n\n")
+            .trim();
+
+          const html = isSavedFullHtml
+            ? rawRendered
+            : `
             <div style="background-color: #f1f5f9; padding: 32px 16px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #1e293b;">
               <table align="center" border="0" cellpadding="0" cellspacing="0" width="100%" style="max-width: 600px; background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05); margin: 0 auto;">
                 <tr>
                   <td style="background: linear-gradient(135deg, #1e3a8a 0%, #2563eb 100%); padding: 32px 24px 28px; text-align: center;">
-                    <div style="background-color: #ffffff; display: inline-block; padding: 8px 20px; border-radius: 10px; box-shadow: 0 4px 8px rgba(0, 0, 0, 0.12); margin-bottom: 16px;">
-                      <img src="https://aassaybiz.com/logo.png" alt="Aassay Biz" style="height: 38px; max-height: 38px; width: auto; max-width: 200px; display: block; object-fit: contain; margin: 0 auto;" />
-                    </div>
-                    <div style="font-size: 13px; font-weight: 500; color: #bfdbfe; margin-bottom: 6px;">Everything you need. One smart platform</div>
-                    <h1 style="margin: 0; color: #ffffff; font-size: 22px; font-weight: 700; letter-spacing: -0.5px;">${subject}</h1>
+                    ${orgLogoUrl ? `<div style="background-color: #ffffff; display: inline-block; padding: 8px 20px; border-radius: 10px; box-shadow: 0 4px 8px rgba(0, 0, 0, 0.12); margin-bottom: 16px;">
+                      <img src="${orgLogoUrl}" alt="${effectiveOrgName}" style="height: 38px; max-height: 38px; width: auto; max-width: 200px; display: block; object-fit: contain; margin: 0 auto;" />
+                    </div>` : ""}
+                    <h1 style="margin: 0; color: #ffffff; font-size: 22px; font-weight: 700; letter-spacing: -0.5px;">${effectiveOrgName}</h1>
+                    ${effectiveTagline ? `<div style="font-size: 13px; font-weight: 500; color: #bfdbfe; margin-top: 6px;">${effectiveTagline}</div>` : ""}
                   </td>
                 </tr>
                 <tr>
                   <td style="padding: 28px 24px;">
                     ${r.name ? `<p style="font-size: 15px; color: #334155; margin: 0 0 16px 0;">Dear <strong>${r.name}</strong>,</p>` : ""}
                     <div style="font-size: 15px; color: #334155; line-height: 1.7;">
-                      ${body.replace(/\n/g, '<br/>')}
+                      ${rawRendered.replace(/\n/g, '<br/>')}
                     </div>
                   </td>
                 </tr>
                 <tr>
                   <td style="background-color: #f8fafc; border-top: 1px solid #e2e8f0; padding: 20px; text-align: center; font-size: 12px; color: #64748b;">
                     <p style="margin: 0 0 6px 0;">Have any questions? Reply directly to this email.</p>
-                    <p style="margin: 0; color: #94a3b8; font-size: 11px;">Powered by <a href="https://aassaybiz.com" target="_blank" style="color: #2563eb; text-decoration: none; font-weight: 600;">Aassay Biz</a> &bull; Everything you need. One smart platform</p>
+                    <p style="margin: 0; color: #475569; font-weight: 600;">${effectiveOrgName}</p>
                   </td>
                 </tr>
               </table>
@@ -172,7 +227,7 @@ Deno.serve(async (req) => {
               to: r.to_address,
               subject,
               html,
-              text: body,
+              text: plainTextFallback,
             }),
           });
           const resData = await emailRes.json().catch(() => ({}));

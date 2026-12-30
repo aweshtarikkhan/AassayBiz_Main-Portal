@@ -65,7 +65,18 @@ export default function CampaignDetailPage() {
 
       <Card>
         <CardHeader><CardTitle>Message Preview</CardTitle></CardHeader>
-        <CardContent><pre className="text-sm whitespace-pre-wrap bg-muted p-3 rounded">{campaign.template?.body}</pre></CardContent>
+        <CardContent>
+          {campaign.channel === "email" && /<[a-z][\s\S]*>/i.test(campaign.template?.body || "") ? (
+            <iframe
+              title="Campaign Email Preview"
+              sandbox="allow-same-origin"
+              srcDoc={(campaign.template?.body || "").replace(/<!--AASSAY_TPL_META:[\s\S]*?-->/, "")}
+              className="w-full h-[520px] border rounded bg-white"
+            />
+          ) : (
+            <pre className="text-sm whitespace-pre-wrap bg-muted p-3 rounded">{campaign.template?.body}</pre>
+          )}
+        </CardContent>
       </Card>
 
       <Card>

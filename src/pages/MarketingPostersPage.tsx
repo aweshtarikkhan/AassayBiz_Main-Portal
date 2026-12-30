@@ -1235,12 +1235,16 @@ Only output the raw JSON or the ERROR string, no markdown, no other text.`;
       )}
 
       {selectedTemplate?.bg_image_url && (
-        <img
-          src={selectedTemplate.bg_image_url}
-          className="absolute inset-0 w-full h-full object-cover pointer-events-none"
-          style={{ zIndex: 0 }}
-          crossOrigin="anonymous"
-          alt="background"
+        <div
+          className="absolute inset-0 pointer-events-none"
+          style={{
+            zIndex: 0,
+            backgroundImage: `url("${selectedTemplate.bg_image_url}")`,
+            backgroundSize: "cover",
+            backgroundPosition: "center",
+            backgroundRepeat: "no-repeat",
+          }}
+          aria-label="background"
         />
       )}
 
