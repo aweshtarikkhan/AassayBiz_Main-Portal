@@ -27,6 +27,7 @@ import {
   serializePromotionTemplate,
   stripPromotionMetaComment,
 } from "@/lib/promotion-template";
+import { FestivalCardPosterBrowser, renderBrandedPosterBlob } from "@/components/marketing/CampaignPosterPicker";
 
 type Template = {
   id: string;
@@ -71,9 +72,17 @@ export default function MarketingTemplatesPage() {
   const [previewDevice, setPreviewDevice] = useState<"desktop" | "mobile">("desktop");
   const [form, setForm] = useState<Partial<Template>>(EMPTY_TEMPLATE);
   const [emailCfg, setEmailCfg] = useState<PromotionTemplateConfig>(() => getDefaultPromotionConfig(org));
+  const [waImageUrl, setWaImageUrl] = useState("");
+  const [waShowLogo, setWaShowLogo] = useState(true);
+  const [waShowCompanyName, setWaShowCompanyName] = useState(true);
+  const [waShowContactDetails, setWaShowContactDetails] = useState(true);
+  const [waCompanyName, setWaCompanyName] = useState("");
+  const [waContactLine, setWaContactLine] = useState("");
+  const [showWaPosters, setShowWaPosters] = useState(false);
   const [uploadingImg, setUploadingImg] = useState(false);
   const [saving, setSaving] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const waFileInputRef = useRef<HTMLInputElement>(null);
 
   const orgBranding = useMemo(() => {
     const addr = (org as any)?.address;
@@ -141,22 +150,76 @@ export default function MarketingTemplatesPage() {
   }
 
   const openNew = () => {
+    const defaultContact = [orgBranding.phone, orgBranding.email].filter(Boolean).join(" | ");
     setForm({ ...EMPTY_TEMPLATE });
     setEmailCfg(getDefaultPromotionConfig(orgBranding));
+    setWaImageUrl("");
+    setWaShowLogo(Boolean(orgBranding.logo_url));
+    setWaShowCompanyName(true);
+    setWaShowContactDetails(Boolean(defaultContact));
+    setWaCompanyName(orgBranding.name || "");
+    setWaContactLine(defaultContact);
+    setShowWaPosters(false);
     setPreviewDevice("desktop");
     setOpen(true);
   };
 
   const openEdit = (t: Template) => {
-    setForm({ ...t });
+    const defaultContact = [orgBranding.phone, orgBranding.email].filter(Boolean).join(" | ");
     if (t.channel === "email") {
+      setForm({ ...t });
       const parsed = parsePromotionTemplate(t.body, orgBranding);
       setEmailCfg(parsed.config);
+      setWaImageUrl("");
+      setShowWaPosters(false);
     } else {
+      const mediaMatch = (t.body || "").match(/<!--AASSAY_WA_MEDIA:([\s\S]*?)-->/);
+      const cleanBody = (t.body || "").replace(/<!--AASSAY_WA_MEDIA:[\s\S]*?-->/g, "").trim();
+      setForm({ ...t, body: cleanBody });
+      setWaImageUrl(mediaMatch?.[1]?.trim() || "");
+      setWaShowLogo(false);
+      setWaShowCompanyName(false);
+      setWaShowContactDetails(false);
+      setWaCompanyName(orgBranding.name || "");
+      setWaContactLine(defaultContact);
+      setShowWaPosters(false);
       setEmailCfg(getDefaultPromotionConfig(orgBranding));
     }
     setPreviewDevice("desktop");
     setOpen(true);
+  };
+
+  const handleWaImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !org?.id) return;
+    if (!file.type.startsWith("image/")) {
+      toast.error("Please select a valid image file (PNG, JPG, WebP)");
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      toast.error("Image must be under 5 MB");
+      return;
+    }
+    setUploadingImg(true);
+    try {
+      const ext = file.name.split(".").pop()?.toLowerCase() || "png";
+      const filePath = `whatsapp-templates/${org.id}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+      const { error: uploadErr } = await supabase.storage
+        .from("portal-ads")
+        .upload(filePath, file, { cacheControl: "3600", upsert: false });
+      if (!uploadErr) {
+        const { data: pub } = supabase.storage.from("portal-ads").getPublicUrl(filePath);
+        if (pub?.publicUrl) {
+          setWaImageUrl(pub.publicUrl);
+          toast.success("WhatsApp poster uploaded!");
+          return;
+        }
+      }
+      toast.error(uploadErr?.message || "Failed to upload poster");
+    } finally {
+      setUploadingImg(false);
+      e.target.value = "";
+    }
   };
 
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -214,16 +277,50 @@ export default function MarketingTemplatesPage() {
   const save = async () => {
     if (!org || !form.name?.trim()) return toast.error("Template name is required");
     const isEmail = form.channel === "email";
-    const finalBody = isEmail
-      ? serializePromotionTemplate(emailCfg, orgBranding, form.subject || form.name)
-      : (form.body || "").trim();
 
-    if (!finalBody || (isEmail && !emailCfg.bodyHtml.trim() && !emailCfg.imageUrl.trim())) {
+    if (isEmail && !emailCfg.bodyHtml.trim() && !emailCfg.imageUrl.trim()) {
+      return toast.error("Template body is required");
+    }
+    if (!isEmail && !(form.body || "").trim() && !waImageUrl.trim()) {
       return toast.error("Template body is required");
     }
 
     setSaving(true);
     try {
+      let effectiveWaImage = waImageUrl.trim();
+      if (!isEmail && effectiveWaImage && (waShowLogo || waShowCompanyName || waShowContactDetails)) {
+        try {
+          const blob = await renderBrandedPosterBlob(
+            {
+              poster: { id: "wa-tpl", festival: "Poster", name: form.name.trim(), url: effectiveWaImage },
+              companyName: waCompanyName.trim() || orgBranding.name,
+              showLogo: waShowLogo,
+              showCompanyName: waShowCompanyName,
+              showContactDetails: waShowContactDetails,
+              contactLine: waContactLine.trim(),
+              greetingText: form.body || "",
+              subject: "",
+            },
+            orgBranding.logo_url || null
+          );
+          const filePath = `whatsapp-templates/${org.id}/branded-${Date.now()}.png`;
+          const { error: upErr } = await supabase.storage
+            .from("portal-ads")
+            .upload(filePath, blob, { contentType: "image/png", upsert: true });
+          if (!upErr) {
+            const { data: pub } = supabase.storage.from("portal-ads").getPublicUrl(filePath);
+            if (pub?.publicUrl) effectiveWaImage = pub.publicUrl;
+          }
+        } catch (renderErr) {
+          console.warn("Could not bake branding onto poster:", renderErr);
+        }
+      }
+
+      const finalBody = isEmail
+        ? serializePromotionTemplate(emailCfg, orgBranding, form.subject || form.name)
+        : effectiveWaImage
+          ? `${(form.body || "").trim()}\n<!--AASSAY_WA_MEDIA:${effectiveWaImage}-->`
+          : (form.body || "").trim();
       const payload: any = {
         org_id: org.id,
         name: form.name.trim(),
@@ -622,7 +719,7 @@ export default function MarketingTemplatesPage() {
                     <div className="flex items-center justify-between flex-wrap gap-1">
                       <Label>{emailCfg.isFullCustomHtml ? "Full Custom HTML Email Template (Top to Bottom) *" : "Email Body (HTML or Text) *"}</Label>
                       <div className="flex flex-wrap gap-1">
-                        {["{{logo}}", "{{image}}", "{{org_name}}", "{{tagline}}", "{{name}}"].map((tok) => (
+                        {["{{logo}}", "{{image}}", "{{org_name}}", "{{tagline}}", "{{name}}", "{{email}}", "{{mobile}}", "{{company}}", "{{city}}", "{{state}}", "{{dob}}", "{{custom_field}}"].map((tok) => (
                           <button
                             key={tok}
                             type="button"
@@ -640,7 +737,14 @@ export default function MarketingTemplatesPage() {
                       <code>{"{{image}}"}</code> = Uploaded Image &bull;{" "}
                       <code>{"{{org_name}}"}</code> = Company Name &bull;{" "}
                       <code>{"{{tagline}}"}</code> = Tagline &bull;{" "}
-                      <code>{"{{name}}"}</code> = Recipient Name
+                      <code>{"{{name}}"}</code> = Name &bull;{" "}
+                      <code>{"{{email}}"}</code> = Email &bull;{" "}
+                      <code>{"{{mobile}}"}</code> = Mobile &bull;{" "}
+                      <code>{"{{company}}"}</code> = Company &bull;{" "}
+                      <code>{"{{city}}"}</code> = City &bull;{" "}
+                      <code>{"{{state}}"}</code> = State &bull;{" "}
+                      <code>{"{{dob}}"}</code> = DOB &bull;{" "}
+                      <code>{"{{custom_field}}"}</code> = Custom Field
                       {!emailCfg.isFullCustomHtml && (
                         <div className="mt-1 text-[10.5px] text-blue-700">
                           Tip: Click <strong>Full Custom HTML</strong> at the top to edit the entire template from top header to footer.
@@ -670,15 +774,180 @@ export default function MarketingTemplatesPage() {
               )}
 
               {!isEmail && (
-                <div>
-                  <Label>Body *</Label>
-                  <Textarea rows={6} value={form.body || ""} onChange={(e) => setForm({ ...form, body: e.target.value })} />
-                  <p className="text-xs text-muted-foreground mt-1">Variables: {`{{name}}`}, {`{{1}}`}, {`{{2}}`}…</p>
+                <div className="space-y-4">
+                  <div className="border rounded-lg p-3 bg-muted/20 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <Label className="text-xs font-semibold flex items-center gap-1.5">
+                        <ImageIcon className="h-3.5 w-3.5 text-primary" />
+                        Poster / Image (Optional)
+                      </Label>
+                      <div className="flex gap-1.5">
+                        <input
+                          ref={waFileInputRef}
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={handleWaImageUpload}
+                        />
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-7 text-xs"
+                          disabled={uploadingImg}
+                          onClick={() => waFileInputRef.current?.click()}
+                        >
+                          {uploadingImg ? <Loader2 className="h-3 w-3 mr-1 animate-spin" /> : <Upload className="h-3 w-3 mr-1" />}
+                          Upload Poster
+                        </Button>
+                        <Button
+                          type="button"
+                          variant={showWaPosters ? "default" : "outline"}
+                          size="sm"
+                          className="h-7 text-xs"
+                          onClick={() => setShowWaPosters((v) => !v)}
+                        >
+                          <ImageIcon className="h-3 w-3 mr-1" />
+                          Festival Posters
+                        </Button>
+                      </div>
+                    </div>
+
+                    {showWaPosters && (
+                      <div className="pt-1">
+                        <FestivalCardPosterBrowser
+                          selectedUrl={waImageUrl}
+                          maxHeightClass="max-h-56"
+                          onSelect={(p) => {
+                            setWaImageUrl(p.url);
+                            setShowWaPosters(false);
+                            if (!form.body?.trim()) {
+                              setForm((prev) => ({
+                                ...prev,
+                                body: `Hi {{name}},\n\nWishing you and everyone at {{company}} a very Happy ${p.festival}!\n\nWarm Regards,\nTeam ${orgBranding.name}`,
+                              }));
+                            }
+                          }}
+                        />
+                      </div>
+                    )}
+
+                    {waImageUrl && (
+                      <div className="space-y-2.5 bg-background border rounded-md p-2.5">
+                        <div className="flex items-center gap-2">
+                          <img src={waImageUrl} alt="WhatsApp Poster" className="h-12 w-12 rounded object-cover border" />
+                          <div className="flex-1 min-w-0">
+                            <div className="text-xs font-medium truncate">Poster attached</div>
+                            <div className="text-[10px] text-muted-foreground truncate">Choose what should appear on the poster:</div>
+                          </div>
+                          <Button type="button" variant="ghost" size="icon" className="h-7 w-7" onClick={() => setWaImageUrl("")}>
+                            <X className="h-3.5 w-3.5" />
+                          </Button>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 border-t">
+                          <div className="flex items-center justify-between gap-2 rounded border px-2 py-1.5">
+                            <Label className="text-[11px]">Show Logo</Label>
+                            <Switch checked={waShowLogo} onCheckedChange={setWaShowLogo} />
+                          </div>
+                          <div className="flex items-center justify-between gap-2 rounded border px-2 py-1.5">
+                            <Label className="text-[11px]">Company Name</Label>
+                            <Switch checked={waShowCompanyName} onCheckedChange={setWaShowCompanyName} />
+                          </div>
+                          <div className="flex items-center justify-between gap-2 rounded border px-2 py-1.5">
+                            <Label className="text-[11px]">Contact Details</Label>
+                            <Switch checked={waShowContactDetails} onCheckedChange={setWaShowContactDetails} />
+                          </div>
+                        </div>
+
+                        {(waShowCompanyName || waShowContactDetails) && (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            {waShowCompanyName && (
+                              <Input
+                                value={waCompanyName}
+                                onChange={(e) => setWaCompanyName(e.target.value)}
+                                placeholder="Company name on poster"
+                                className="h-8 text-xs"
+                              />
+                            )}
+                            {waShowContactDetails && (
+                              <Input
+                                value={waContactLine}
+                                onChange={(e) => setWaContactLine(e.target.value)}
+                                placeholder="Phone | Email | City"
+                                className="h-8 text-xs"
+                              />
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  <div>
+                    <Label>Message / Caption *</Label>
+                    <Textarea
+                      rows={6}
+                      value={form.body || ""}
+                      onChange={(e) => setForm({ ...form, body: e.target.value })}
+                      placeholder={`Hi {{name}},\n\nWishing you a very Happy Festival!\n\nWarm Regards,\n${orgBranding.name}`}
+                    />
+                    <div className="flex flex-wrap gap-1 mt-1.5">
+                      {["{{name}}", "{{company}}", "{{city}}", "{{state}}", "{{mobile}}", "{{custom_field}}"].map((tok) => (
+                        <button
+                          key={tok}
+                          type="button"
+                          onClick={() => setForm((prev) => ({ ...prev, body: (prev.body || "") + (prev.body ? " " : "") + tok }))}
+                          className="text-[10px] px-1.5 py-0.5 rounded bg-muted hover:bg-primary/10 font-mono text-primary"
+                        >
+                          {tok}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 </div>
               )}
             </div>
 
             {/* RIGHT: Live Preview */}
+            {!isEmail && (
+              <div className="flex flex-col border rounded-lg overflow-hidden bg-[#efeae2] min-h-[360px]">
+                <div className="flex items-center justify-between px-3 py-2 bg-[#075e54] text-white">
+                  <div className="text-xs font-semibold flex items-center gap-1.5">
+                    <Eye className="h-3.5 w-3.5" /> WhatsApp Preview
+                  </div>
+                </div>
+                <div className="flex-1 p-4 overflow-auto">
+                  <div className="bg-white rounded-lg overflow-hidden shadow-sm max-w-sm">
+                    {waImageUrl && (
+                      <div>
+                        <div className="relative">
+                          <img src={waImageUrl} alt="WhatsApp Poster Preview" className="w-full h-auto block object-cover" />
+                          {waShowLogo && orgBranding.logo_url && (
+                            <div className="absolute top-2 right-2 bg-white/95 rounded-md px-2 py-1 shadow">
+                              <img src={orgBranding.logo_url} alt="Logo" className="h-6 max-w-[80px] object-contain" />
+                            </div>
+                          )}
+                        </div>
+                        {waShowCompanyName && (
+                          <div className="bg-slate-50 px-2 py-1.5 text-center font-bold text-slate-900 text-xs truncate">
+                            {waCompanyName || orgBranding.name}
+                          </div>
+                        )}
+                        {waShowContactDetails && waContactLine && (
+                          <div className="bg-blue-900 text-white px-2 py-1 text-center text-[10px] truncate">
+                            {waContactLine}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    <div className="p-3 text-sm whitespace-pre-wrap leading-relaxed text-slate-800">
+                      {(form.body || "Your WhatsApp message preview will appear here...").replaceAll("{{name}}", "Rahul Sharma").replaceAll("{{company}}", orgBranding.name)}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
             {isEmail && (
               <div className="flex flex-col border rounded-lg overflow-hidden bg-slate-100 min-h-[420px]">
                 <div className="flex items-center justify-between px-3 py-2 bg-white border-b">

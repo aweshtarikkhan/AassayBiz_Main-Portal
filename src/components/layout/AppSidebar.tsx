@@ -9,6 +9,7 @@ import { isRetailOrg } from "@/lib/business-category";
 import {
   LayoutDashboard,
   Users,
+  Contact,
   FileText,
   Package,
   CreditCard,
@@ -138,7 +139,9 @@ const crmItems = [
 const marketingItems = [
   { title: "Promotion Reports", url: "/promotion-reports", icon: BarChart3, addUrl: null },
   { title: "Festival Posters", url: "/marketing/posters", icon: ImageIcon, addUrl: null },
+  { title: "Contact List", url: "/marketing/contacts", icon: Contact, addUrl: null },
   { title: "Campaigns", url: "/campaigns", icon: Send, addUrl: null },
+  { title: "Campaign Reports", url: "/campaign-reports", icon: FileBarChart2, addUrl: null },
   { title: "Templates", url: "/marketing/templates", icon: MessageSquare, addUrl: null },
   { title: "Journeys", url: "/journeys", icon: Workflow, addUrl: null },
   { title: "Message Logs", url: "/message-logs", icon: ScrollText, addUrl: null },
@@ -178,7 +181,7 @@ export function AppSidebar() {
     if (["/crm-report", "/leads", "/crm-team", "/calendar", "/crm/automations", "/tickets", "/crm/integrations"].some(p => path === p || path.startsWith(p + "/"))) {
       return "crm";
     }
-    if (["/promotion-reports", "/marketing/posters", "/campaigns", "/marketing/templates", "/journeys", "/message-logs"].some(p => path === p || path.startsWith(p + "/"))) {
+    if (["/promotion-reports", "/marketing/posters", "/marketing/contacts", "/campaigns", "/campaign-reports", "/marketing/templates", "/journeys", "/message-logs"].some(p => path === p || path.startsWith(p + "/"))) {
       return "marketing";
     }
     if (["/emails", "/chats"].some(p => path === p || path.startsWith(p + "/"))) {
@@ -390,7 +393,7 @@ export function AppSidebar() {
     }
 
     // Business Promotion
-    if (["/campaigns", "/marketing/templates", "/journeys", "/message-logs", "/promotion-reports"].some(u => url === u || url.startsWith(u + "/"))) {
+    if (["/campaigns", "/campaign-reports", "/marketing/contacts", "/marketing/templates", "/journeys", "/message-logs", "/promotion-reports"].some(u => url === u || url.startsWith(u + "/"))) {
       return !hasPlan("promotion");
     }
 

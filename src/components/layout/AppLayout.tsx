@@ -903,6 +903,8 @@ export function AppLayout() {
   
   const MARKETING_ROUTES = [
     "/campaigns",
+    "/campaign-reports",
+    "/marketing/contacts",
     "/marketing/templates",
     "/journeys",
     "/message-logs",

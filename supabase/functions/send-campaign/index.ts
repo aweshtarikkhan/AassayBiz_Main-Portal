@@ -11,15 +11,28 @@ interface Recipient {
   to_address: string;
   name: string | null;
   vars: Record<string, string>;
+  retry_count?: number;
 }
 
-function renderBody(body: string, vars: Record<string, string>, name?: string | null) {
+function renderBody(body: string, vars: Record<string, string>, name?: string | null, toAddress?: string | null) {
   let out = body;
-  out = out.replaceAll("{{name}}", name || "");
+  const safeName = name || vars?.name || "";
+  const safeEmail = vars?.email || (toAddress && toAddress.includes("@") ? toAddress : "");
+  const safeMobile = vars?.mobile || vars?.phone || (toAddress && !toAddress.includes("@") ? toAddress : "");
+
+  out = out.replaceAll("{{name}}", safeName);
+  out = out.replaceAll("{{email}}", safeEmail);
+  out = out.replaceAll("{{mobile}}", safeMobile);
+  out = out.replaceAll("{{phone}}", safeMobile);
+  out = out.replaceAll("{{company}}", vars?.company || "");
+  out = out.replaceAll("{{city}}", vars?.city || "");
+  out = out.replaceAll("{{state}}", vars?.state || "");
+  out = out.replaceAll("{{dob}}", vars?.dob || "");
+  out = out.replaceAll("{{custom_field}}", vars?.custom_field || "");
+
   for (const [k, v] of Object.entries(vars || {})) {
     out = out.replaceAll(`{{${k}}}`, String(v ?? ""));
   }
-  // WhatsApp template numbered params {{1}} {{2}}
   const list = Object.values(vars || {});
   list.forEach((v, i) => {
     out = out.replaceAll(`{{${i + 1}}}`, String(v ?? ""));
@@ -27,44 +40,94 @@ function renderBody(body: string, vars: Record<string, string>, name?: string | 
   return out;
 }
 
-async function sendWhatsApp(to: string, body: string, template?: { name: string; lang: string; params: string[] }) {
-  const token = Deno.env.get("WHATSAPP_ACCESS_TOKEN");
-  const phoneId = Deno.env.get("WHATSAPP_PHONE_NUMBER_ID");
-  if (!token || !phoneId) throw new Error("WhatsApp Cloud API not configured (WHATSAPP_ACCESS_TOKEN / WHATSAPP_PHONE_NUMBER_ID missing)");
+function normalizeWhatsappPhone(raw: string, defaultCC = "91"): string {
+  const digits = String(raw || "").replace(/\D/g, "");
+  if (!digits) return "";
+  if (digits.length === 10) return defaultCC + digits;
+  return digits;
+}
 
-  const url = `https://graph.facebook.com/v20.0/${phoneId}/messages`;
-  const payload: any = template
-    ? {
-        messaging_product: "whatsapp",
-        to,
-        type: "template",
-        template: {
-          name: template.name,
-          language: { code: template.lang || "en" },
-          components: template.params.length
-            ? [{ type: "body", parameters: template.params.map((p) => ({ type: "text", text: p })) }]
-            : [],
-        },
+const WHATSAPP_SEND_INTERVAL_MS = 60_000;
+
+async function sleepWithPauseCheck(supabase: any, campaignId: string, ms: number): Promise<boolean> {
+  const step = 5_000;
+  let elapsed = 0;
+  while (elapsed < ms) {
+    const wait = Math.min(step, ms - elapsed);
+    await new Promise((res) => setTimeout(res, wait));
+    elapsed += wait;
+    const { data: statusRow } = await supabase.from("campaigns").select("status").eq("id", campaignId).single();
+    if (statusRow?.status === "paused") return true;
+  }
+  return false;
+}
+
+async function sendWhatsApp(orgId: string, to: string, body: string) {
+  const baseUrl = (Deno.env.get("WHATSAPP_SERVICE_URL") || "https://aassaybiz.com/api").replace(/\/+$/, "");
+  const phone = normalizeWhatsappPhone(to);
+  if (!phone) throw new Error("Invalid WhatsApp phone number");
+
+  let imageUrl = "";
+  let cleanText = body;
+  const mediaMatch = cleanText.match(/<!--AASSAY_WA_MEDIA:([\s\S]*?)-->/);
+  if (mediaMatch?.[1]) {
+    imageUrl = mediaMatch[1].trim();
+    cleanText = cleanText.replace(/<!--AASSAY_WA_MEDIA:[\s\S]*?-->/g, "").trim();
+  } else {
+    // Also detect trailing portal-ads poster URL if saved by older template
+    const urlMatch = cleanText.match(/(https?:\/\/[^\s]+\/portal-ads\/[^\s]+\.(?:png|jpe?g|webp|gif))$/i);
+    if (urlMatch?.[1]) {
+      imageUrl = urlMatch[1].trim();
+      cleanText = cleanText.replace(urlMatch[1], "").trim();
+    }
+  }
+  cleanText = cleanText.replace(/<!--AASSAY_TPL_META:[\s\S]*?-->/g, "").trim();
+
+  const payload: Record<string, any> = {
+    org_id: orgId,
+    phone,
+    text: cleanText,
+  };
+
+  // For Promotion / Campaign WhatsApp messages ONLY: use Option 1 (Direct Image Buffer + mimetype)
+  if (imageUrl) {
+    try {
+      const imgRes = await fetch(imageUrl);
+      if (imgRes.ok) {
+        const arr = new Uint8Array(await imgRes.arrayBuffer());
+        let binary = "";
+        const chunkSize = 0x8000;
+        for (let i = 0; i < arr.length; i += chunkSize) {
+          binary += String.fromCharCode(...arr.subarray(i, i + chunkSize));
+        }
+        payload.imageBase64 = btoa(binary);
+        const ct = imgRes.headers.get("content-type") || "";
+        payload.imageMimeType = ct.startsWith("image/")
+          ? ct.split(";")[0].trim()
+          : imageUrl.toLowerCase().endsWith(".png")
+            ? "image/png"
+            : "image/jpeg";
+      } else {
+        payload.imageUrl = imageUrl;
       }
-    : {
-        messaging_product: "whatsapp",
-        to,
-        type: "text",
-        text: { body },
-      };
+    } catch {
+      payload.imageUrl = imageUrl;
+    }
+  }
 
-  const res = await fetch(url, {
+  const res = await fetch(`${baseUrl}/message/send`, {
     method: "POST",
-    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  const json = await res.json();
-  if (!res.ok) throw new Error(json?.error?.message || `WhatsApp error ${res.status}`);
-  return json?.messages?.[0]?.id || null;
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || json?.error) {
+    throw new Error(json?.error || `WhatsApp send failed (${res.status})`);
+  }
+  return json?.messageId || "whatsapp-connected";
 }
 
 async function sendSms(to: string, body: string) {
-  // Placeholder generic HTTP SMS gateway. Configure SMS_API_URL & SMS_API_KEY.
   const url = Deno.env.get("SMS_API_URL");
   const key = Deno.env.get("SMS_API_KEY");
   const from = Deno.env.get("SMS_SENDER_ID") || "SATAH";
@@ -79,66 +142,133 @@ async function sendSms(to: string, body: string) {
   return j?.id || j?.message_id || null;
 }
 
-Deno.serve(async (req) => {
-  if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
+async function processCampaignJob(supabase: any, campaignId: string, jobId?: string | null) {
+  const { data: campaign, error: cErr } = await supabase
+    .from("campaigns")
+    .select("*, template:message_templates(*)")
+    .eq("id", campaignId)
+    .single();
+  if (cErr || !campaign) throw new Error(cErr?.message || "Campaign not found");
 
-  try {
-    const { campaign_id } = await req.json();
-    if (!campaign_id) throw new Error("campaign_id required");
+  if (campaign.status === "paused") {
+    if (jobId) await supabase.from("campaign_jobs").update({ status: "paused" }).eq("id", jobId);
+    return { sent: 0, failed: 0, paused: true, limitReached: false };
+  }
 
-    const supabase = createClient(
-      Deno.env.get("SUPABASE_URL")!,
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!
-    );
+  const { data: orgRow } = await supabase
+    .from("organizations")
+    .select("name, logo_url, email, phone, address, email_daily_limit, email_batch_size")
+    .eq("id", campaign.org_id)
+    .maybeSingle();
 
-    const { data: campaign, error: cErr } = await supabase
-      .from("campaigns")
-      .select("*, template:message_templates(*)")
-      .eq("id", campaign_id)
-      .single();
-    if (cErr || !campaign) throw new Error(cErr?.message || "Campaign not found");
+  const orgName = orgRow?.name || "Our Company";
+  const orgLogoUrl = orgRow?.logo_url || "";
+  const orgTagline =
+    orgRow?.address && typeof orgRow.address === "object" && typeof (orgRow.address as any).tagline === "string"
+      ? (orgRow.address as any).tagline.trim()
+      : "";
+  const emailDailyLimit = Number(orgRow?.email_daily_limit || 1000);
+  const batchSize = Math.max(10, Math.min(200, Number(orgRow?.email_batch_size || 50)));
 
-    const { data: orgRow } = await supabase
-      .from("organizations")
-      .select("name, logo_url, email, phone, address")
-      .eq("id", campaign.org_id)
-      .maybeSingle();
-    const orgName = orgRow?.name || "Our Company";
-    const orgLogoUrl = orgRow?.logo_url || "";
-    const orgTagline =
-      (orgRow?.address && typeof orgRow.address === "object" && typeof (orgRow.address as any).tagline === "string"
-        ? (orgRow.address as any).tagline.trim()
-        : "");
+  await supabase.from("campaigns").update({ status: "sending" }).eq("id", campaignId);
+  if (jobId) {
+    await supabase
+      .from("campaign_jobs")
+      .update({ status: "processing", started_at: new Date().toISOString() })
+      .eq("id", jobId);
+  }
 
-    await supabase.from("campaigns").update({ status: "sending" }).eq("id", campaign_id);
+  // Opt-out / Unsubscribed exclusion sets
+  const { data: optedOutRows } = await supabase
+    .from("promotion_contacts")
+    .select("email, phone")
+    .eq("org_id", campaign.org_id)
+    .in("consent_status", ["unsubscribed", "opted_out"]);
+  const optedOutEmails = new Set<string>(
+    (optedOutRows || []).map((x: any) => String(x.email || "").trim().toLowerCase()).filter(Boolean)
+  );
+  const optedOutPhones = new Set<string>(
+    (optedOutRows || []).map((x: any) => String(x.phone || "").replace(/\D/g, "")).filter(Boolean)
+  );
+
+  // Check 24h email sending limit
+  let sentLast24h = 0;
+  if (campaign.channel === "email") {
+    const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const { count } = await supabase
+      .from("message_logs")
+      .select("id", { count: "exact", head: true })
+      .eq("org_id", campaign.org_id)
+      .eq("channel", "email")
+      .eq("status", "sent")
+      .gte("created_at", since);
+    sentLast24h = count || 0;
+  }
+
+  let sent = 0;
+  let failed = 0;
+  let paused = false;
+  let limitReached = false;
+
+  while (true) {
+    // Re-check if user paused campaign between batches
+    const { data: statusRow } = await supabase.from("campaigns").select("status").eq("id", campaignId).single();
+    if (statusRow?.status === "paused") {
+      paused = true;
+      break;
+    }
+
+    // Check daily limit for email
+    if (campaign.channel === "email" && sentLast24h + sent >= emailDailyLimit) {
+      limitReached = true;
+      break;
+    }
+
+    const remainingQuota = campaign.channel === "email" ? Math.max(1, emailDailyLimit - (sentLast24h + sent)) : batchSize;
+    const take = Math.min(batchSize, remainingQuota);
 
     const { data: recipients } = await supabase
       .from("campaign_recipients")
       .select("*")
-      .eq("campaign_id", campaign_id)
-      .eq("status", "pending");
+      .eq("campaign_id", campaignId)
+      .eq("status", "pending")
+      .order("created_at", { ascending: true })
+      .limit(take);
 
-    let sent = 0;
-    let failed = 0;
+    if (!recipients || recipients.length === 0) break;
 
-    for (const r of (recipients || []) as Recipient[]) {
+    for (const r of recipients as Recipient[]) {
       try {
-        const body = renderBody(campaign.template?.body || "", r.vars || {}, r.name);
+        const addrRaw = String(r.to_address || "").trim();
+        const addrEmail = addrRaw.toLowerCase();
+        const addrDigits = addrRaw.replace(/\D/g, "");
+        const isOptedOut =
+          (campaign.channel === "email" && optedOutEmails.has(addrEmail)) ||
+          (campaign.channel !== "email" &&
+            addrDigits &&
+            (optedOutPhones.has(addrDigits) || (addrDigits.length >= 10 && optedOutPhones.has(`91${addrDigits.slice(-10)}`))));
+        if (isOptedOut) {
+          await supabase
+            .from("campaign_recipients")
+            .update({ status: "failed", error: "Excluded: contact is unsubscribed / opted out", unsubscribed: true })
+            .eq("id", r.id);
+          failed++;
+          continue;
+        }
+
+        const body = renderBody(campaign.template?.body || "", r.vars || {}, r.name, r.to_address);
         let providerId: string | null = null;
 
         if (campaign.channel === "whatsapp") {
-          const useTemplate = !!campaign.template?.wa_template_name;
-          providerId = await sendWhatsApp(
-            r.to_address,
-            body,
-            useTemplate
-              ? {
-                  name: campaign.template.wa_template_name!,
-                  lang: campaign.template.wa_language || "en",
-                  params: Object.values(r.vars || {}).map((v) => String(v ?? "")),
-                }
-              : undefined
-          );
+          // Backend pacing between consecutive WhatsApp messages
+          if (sent + failed > 0) {
+            const wasPaused = await sleepWithPauseCheck(supabase, campaignId, WHATSAPP_SEND_INTERVAL_MS);
+            if (wasPaused) {
+              paused = true;
+              break;
+            }
+          }
+          providerId = await sendWhatsApp(campaign.org_id, r.to_address, body);
         } else if (campaign.channel === "sms") {
           providerId = await sendSms(r.to_address, body);
         } else if (campaign.channel === "email") {
@@ -210,7 +340,7 @@ Deno.serve(async (req) => {
                   <td style="padding: 28px 24px;">
                     ${r.name ? `<p style="font-size: 15px; color: #334155; margin: 0 0 16px 0;">Dear <strong>${r.name}</strong>,</p>` : ""}
                     <div style="font-size: 15px; color: #334155; line-height: 1.7;">
-                      ${rawRendered.replace(/\n/g, '<br/>')}
+                      ${rawRendered.replace(/\n/g, "<br/>")}
                     </div>
                   </td>
                 </tr>
@@ -248,11 +378,10 @@ Deno.serve(async (req) => {
           throw new Error(`Channel ${campaign.channel} not supported via this function`);
         }
 
-        await supabase.from("campaign_recipients").update({
-          status: "sent",
-          provider_message_id: providerId,
-          sent_at: new Date().toISOString(),
-        }).eq("id", r.id);
+        await supabase
+          .from("campaign_recipients")
+          .update({ status: "sent", provider_message_id: providerId, sent_at: new Date().toISOString() })
+          .eq("id", r.id);
 
         await supabase.from("message_logs").insert({
           org_id: campaign.org_id,
@@ -266,9 +395,14 @@ Deno.serve(async (req) => {
         });
 
         sent++;
+        // Small throttle to respect provider rate limits
+        if (campaign.channel === "email") await new Promise((res) => setTimeout(res, 120));
       } catch (e) {
         const err = e instanceof Error ? e.message : String(e);
-        await supabase.from("campaign_recipients").update({ status: "failed", error: err }).eq("id", r.id);
+        await supabase
+          .from("campaign_recipients")
+          .update({ status: "failed", error: err, retry_count: (r.retry_count || 0) + 1 })
+          .eq("id", r.id);
         await supabase.from("message_logs").insert({
           org_id: campaign.org_id,
           channel: campaign.channel,
@@ -283,42 +417,122 @@ Deno.serve(async (req) => {
       }
     }
 
-    const { count: totalRecipients } = await supabase
-      .from("campaign_recipients")
-      .select("id", { count: "exact", head: true })
-      .eq("campaign_id", campaign_id);
+    if (jobId) {
+      await supabase.from("campaign_jobs").update({ processed_count: sent + failed }).eq("id", jobId);
+    }
+  }
 
-    const { count: sentRecipients } = await supabase
-      .from("campaign_recipients")
-      .select("id", { count: "exact", head: true })
-      .eq("campaign_id", campaign_id)
-      .eq("status", "sent");
+  // Recompute aggregate counts on campaign
+  const [{ count: totalRecipients }, { count: sentRecipients }, { count: failedRecipients }, { count: pendingRecipients }] = await Promise.all([
+    supabase.from("campaign_recipients").select("id", { count: "exact", head: true }).eq("campaign_id", campaignId),
+    supabase.from("campaign_recipients").select("id", { count: "exact", head: true }).eq("campaign_id", campaignId).eq("status", "sent"),
+    supabase.from("campaign_recipients").select("id", { count: "exact", head: true }).eq("campaign_id", campaignId).eq("status", "failed"),
+    supabase.from("campaign_recipients").select("id", { count: "exact", head: true }).eq("campaign_id", campaignId).eq("status", "pending"),
+  ]);
 
-    const { count: failedRecipients } = await supabase
-      .from("campaign_recipients")
-      .select("id", { count: "exact", head: true })
-      .eq("campaign_id", campaign_id)
-      .eq("status", "failed");
+  const finalStatus = paused
+    ? "paused"
+    : limitReached
+      ? "paused"
+      : (pendingRecipients || 0) === 0
+        ? "completed"
+        : "failed";
 
-    const { count: pendingRecipients } = await supabase
-      .from("campaign_recipients")
-      .select("id", { count: "exact", head: true })
-      .eq("campaign_id", campaign_id)
-      .eq("status", "pending");
+  await supabase
+    .from("campaigns")
+    .update({
+      status: finalStatus,
+      sent_count: sentRecipients ?? sent,
+      failed_count: failedRecipients ?? failed,
+      total_count: totalRecipients ?? 0,
+    })
+    .eq("id", campaignId);
 
-    const finalStatus = (pendingRecipients || 0) === 0 ? "completed" : "failed";
-
+  if (jobId) {
     await supabase
-      .from("campaigns")
+      .from("campaign_jobs")
       .update({
-        status: finalStatus,
-        sent_count: sentRecipients ?? sent,
-        failed_count: failedRecipients ?? failed,
-        total_count: totalRecipients ?? (recipients?.length || 0),
+        status: paused ? "paused" : limitReached ? "queued" : "completed",
+        processed_count: sent + failed,
+        last_error: limitReached ? `Daily email limit (${emailDailyLimit}) reached — queued for next window` : null,
+        completed_at: paused || limitReached ? null : new Date().toISOString(),
+        run_after: limitReached ? new Date(Date.now() + 60 * 60 * 1000).toISOString() : new Date().toISOString(),
       })
-      .eq("id", campaign_id);
+      .eq("id", jobId);
+  }
 
-    return new Response(JSON.stringify({ sent, failed }), {
+  return { sent, failed, paused, limitReached, remaining: pendingRecipients || 0 };
+}
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
+
+  try {
+    const bodyJson = await req.json().catch(() => ({}));
+    const { campaign_id, background = false, mode } = bodyJson;
+
+    const supabase = createClient(
+      Deno.env.get("SUPABASE_URL")!,
+      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!
+    );
+
+    // Cron mode: process due scheduled campaigns & queued jobs
+    if (mode === "process_due") {
+      const nowIso = new Date().toISOString();
+      const { data: dueCampaigns } = await supabase
+        .from("campaigns")
+        .select("id, org_id")
+        .eq("status", "scheduled")
+        .lte("scheduled_at", nowIso)
+        .limit(10);
+
+      for (const c of dueCampaigns || []) {
+        const { data: job } = await supabase
+          .from("campaign_jobs")
+          .insert({ org_id: c.org_id, campaign_id: c.id, status: "queued" })
+          .select("id")
+          .single();
+        await processCampaignJob(supabase, c.id, job?.id || null);
+      }
+
+      const { data: queuedJobs } = await supabase
+        .from("campaign_jobs")
+        .select("id, campaign_id")
+        .eq("status", "queued")
+        .lte("run_after", nowIso)
+        .limit(10);
+
+      for (const j of queuedJobs || []) {
+        await processCampaignJob(supabase, j.campaign_id, j.id);
+      }
+
+      return new Response(JSON.stringify({ processed_scheduled: dueCampaigns?.length || 0, processed_jobs: queuedJobs?.length || 0 }), {
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    if (!campaign_id) throw new Error("campaign_id required");
+
+    const { data: camp } = await supabase.from("campaigns").select("org_id").eq("id", campaign_id).single();
+    if (!camp) throw new Error("Campaign not found");
+
+    const { data: job } = await supabase
+      .from("campaign_jobs")
+      .insert({ org_id: camp.org_id, campaign_id, status: "queued" })
+      .select("id")
+      .single();
+
+    // Background mode: continue processing even if user closes browser!
+    const runtime = (globalThis as any).EdgeRuntime;
+    if (background && runtime && typeof runtime.waitUntil === "function") {
+      runtime.waitUntil(processCampaignJob(supabase, campaign_id, job?.id || null));
+      return new Response(JSON.stringify({ queued: true, job_id: job?.id || null, campaign_id }), {
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    const result = await processCampaignJob(supabase, campaign_id, job?.id || null);
+    return new Response(JSON.stringify({ ...result, job_id: job?.id || null }), {
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   } catch (e) {

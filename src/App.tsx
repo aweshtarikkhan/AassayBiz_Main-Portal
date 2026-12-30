@@ -20,6 +20,8 @@ const PurchaseAccountingReportsPage = lazy(() => import("./pages/PurchaseAccount
 const HRReportsPage = lazy(() => import("./pages/HRReportsPage"));
 
 const PromotionReportsPage = lazy(() => import("./pages/PromotionReportsPage"));
+const PromotionContactsPage = lazy(() => import("./pages/PromotionContactsPage"));
+const CampaignReportsPage = lazy(() => import("./pages/CampaignReportsPage"));
 
 const LoginPage = lazy(() => import("./pages/LoginPage"));
 const RegisterPage = lazy(() => import("./pages/RegisterPage"));
@@ -373,9 +375,11 @@ const App = () => (
               </Route>
               <Route element={<FeatureGuard featureKey="marketing" featureName="Business Promotion" />}>
                 <Route path="/marketing/posters" element={<MarketingPostersPage />} />
+                <Route path="/marketing/contacts" element={<PromotionContactsPage />} />
                 <Route path="/marketing/templates" element={<MarketingTemplatesPage />} />
                 <Route path="/campaigns" element={<CampaignsPage />} />
                 <Route path="/campaigns/:id" element={<CampaignDetailPage />} />
+                <Route path="/campaign-reports" element={<CampaignReportsPage />} />
                 <Route path="/journeys" element={<JourneysPage />} />
                 <Route path="/message-logs" element={<MessageLogsPage />} />
               </Route>

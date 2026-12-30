@@ -73,9 +73,31 @@ export default function CampaignDetailPage() {
               srcDoc={(campaign.template?.body || "").replace(/<!--AASSAY_TPL_META:[\s\S]*?-->/, "")}
               className="w-full h-[520px] border rounded bg-white"
             />
-          ) : (
-            <pre className="text-sm whitespace-pre-wrap bg-muted p-3 rounded">{campaign.template?.body}</pre>
-          )}
+          ) : (() => {
+            const rawBody = campaign.template?.body || "";
+            const mediaMatch = rawBody.match(/<!--AASSAY_WA_MEDIA:([\s\S]*?)-->/);
+            const trailingUrlMatch = !mediaMatch
+              ? rawBody.match(/(https?:\/\/[^\s]+\/portal-ads\/[^\s]+\.(?:png|jpe?g|webp|gif))$/i)
+              : null;
+            const mediaUrl = (mediaMatch?.[1] || trailingUrlMatch?.[1] || "").trim();
+            const cleanText = rawBody
+              .replace(/<!--AASSAY_WA_MEDIA:[\s\S]*?-->/g, "")
+              .replace(trailingUrlMatch?.[1] || "", "")
+              .trim();
+            if (mediaUrl) {
+              return (
+                <div className="bg-[#efeae2] p-4 rounded-lg">
+                  <div className="bg-white rounded-lg overflow-hidden shadow-sm max-w-sm">
+                    <img src={mediaUrl} alt="Campaign Poster" className="w-full h-auto block object-cover" />
+                    {cleanText && (
+                      <div className="p-3 text-sm whitespace-pre-wrap leading-relaxed text-slate-800">{cleanText}</div>
+                    )}
+                  </div>
+                </div>
+              );
+            }
+            return <pre className="text-sm whitespace-pre-wrap bg-muted p-3 rounded">{cleanText || rawBody}</pre>;
+          })()}
         </CardContent>
       </Card>
 
