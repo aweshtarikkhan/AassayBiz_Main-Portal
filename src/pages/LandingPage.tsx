@@ -287,16 +287,16 @@ export default function LandingPage() {
             {/* Main Headline */}
             <h1 className="text-[32px] sm:text-5xl md:text-[54px] lg:text-[56px] font-black tracking-tight leading-[1.15] text-[#0f172a] mb-4 sm:mb-5">
               <span className="block">
-                Everything you{" "}
+                GST billing &amp;{" "}
                 <span className="bg-gradient-to-r from-[#28166f] via-[#7c3aed] to-[#e77817] bg-clip-text text-transparent">
-                  need.
+                  accounting
                 </span>
               </span>
               <span className="block relative mt-1">
-                One smart{" "}
+                for Indian{" "}
                 <span className="relative inline-block">
                   <span className="bg-gradient-to-r from-[#28166f] via-[#e77817] to-[#ea580c] bg-clip-text text-transparent">
-                    platform.
+                    businesses
                   </span>
                   {/* Curved orange underline arc under platform matching logo */}
                   <svg
@@ -319,7 +319,8 @@ export default function LandingPage() {
 
             {/* Subtitle description */}
             <p className="text-sm sm:text-lg lg:text-xl text-slate-600 leading-relaxed mb-6 sm:mb-8 max-w-xl font-normal">
-              Invoicing, Accounting, CRM, HRMS, Marketing, Feedback, AI Analysis — everything your business need
+              Create GST invoices, track stock and follow up on payments. Manage your team and customer relationships in the same workspace.{" "}
+              <Link to="/pricing" className="font-semibold text-indigo-700 underline">Compare plans</Link>
             </p>
 
             {/* Enlarged Prominent CTA Buttons */}

@@ -15,7 +15,7 @@ export default function PrivacyPolicyPage() {
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-800">
       <SEO path="/privacy-policy"
         title="Privacy Policy | Aassay Biz" 
-        description="Official Privacy Policy of AASSAY Biz (Emerging Thoughts Private Limited) in compliance with the Digital Personal Data Protection Act, 2023 and DPDP Rules, 2025."
+        description="Learn how Aassay Biz collects, uses and protects your personal information."
       />
       <PublicHeader />
 

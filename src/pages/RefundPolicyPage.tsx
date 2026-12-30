@@ -14,7 +14,7 @@ export default function RefundPolicyPage() {
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-800">
       <SEO path="/refund-policy"
         title="Cancellation & Refund Policy | Aassay Biz" 
-        description="Official Cancellation & Refund Policy of AASSAY Biz (Emerging Thoughts Private Limited). Understand evaluation options, auto-renewal rules, and non-refundability terms."
+        description="Review Aassay Biz subscription cancellation, renewal and refund conditions before choosing a plan."
       />
       <PublicHeader />
 

@@ -191,7 +191,7 @@ export function PublicFooter() {
                   )}
                 </li>
                 <li>
-                  <Link to="/partner-with-us" className="group inline-flex items-center gap-2 hover:text-[#ff9438] transition-colors py-0.5">
+                  <Link to="/partner" className="group inline-flex items-center gap-2 hover:text-[#ff9438] transition-colors py-0.5">
                     <span>Partner With Us</span>
                     <ChevronRight className="w-4 h-4 text-[#ff9438]/70 group-hover:text-[#ff9438] group-hover:translate-x-1 transition-all shrink-0" />
                   </Link>
@@ -287,13 +287,13 @@ export function PublicFooter() {
             </p>
             <div className="flex flex-wrap lg:flex-nowrap items-center justify-center gap-2 sm:gap-2.5">
               <Link 
-                to="/privacy" 
+                to="/privacy-policy"
                 className="px-3.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/15 text-slate-300 hover:text-white border border-white/10 hover:border-[#e77817]/50 text-xs font-medium transition-all whitespace-nowrap"
               >
                 Privacy Policy
               </Link>
               <Link 
-                to="/terms" 
+                to="/terms-of-service"
                 className="px-3.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/15 text-slate-300 hover:text-white border border-white/10 hover:border-[#e77817]/50 text-xs font-medium transition-all whitespace-nowrap"
               >
                 Terms of Service
