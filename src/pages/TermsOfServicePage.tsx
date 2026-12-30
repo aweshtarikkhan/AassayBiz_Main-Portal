@@ -12,7 +12,7 @@ export default function TermsOfServicePage() {
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-800">
-      <SEO 
+      <SEO path="/terms-of-service"
         title="Terms & Conditions | Aassay Biz" 
         description="Official Terms & Conditions of AASSAY Biz (Emerging Thoughts Private Limited). Legally binding agreement governing platform access, billing, user obligations, and dispute resolution."
       />

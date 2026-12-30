@@ -5,6 +5,8 @@ import { Toaster as Sonner } from "@/components/ui/sonner";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AuthProvider, RequireAuth } from "@/lib/auth";
+import { PublicSeo } from "@/components/PublicSeo";
+import { MarketingAnalytics } from "@/components/MarketingAnalytics";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { FeatureGuard } from "@/components/layout/FeatureGuard";
 import { useFeatureStore } from "@/store/feature-store";
@@ -188,6 +190,8 @@ const App = () => (
       <BrowserRouter>
         <AuthErrorRedirector />
         <AuthProvider>
+          <PublicSeo />
+          <MarketingAnalytics>
           <Suspense fallback={<div className="flex h-screen w-screen items-center justify-center"><div className="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-indigo-500"></div></div>}>
           <Routes>
             {/* Public routes */}
@@ -425,6 +429,7 @@ const App = () => (
             <Route path="*" element={<NotFound />} />
           </Routes>
           </Suspense>
+          </MarketingAnalytics>
         </AuthProvider>
       </BrowserRouter>
     </TooltipProvider>
