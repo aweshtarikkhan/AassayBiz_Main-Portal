@@ -27,6 +27,7 @@ interface DispatcherRequest {
   subject: string;
   html: string;
   text?: string;
+  fromName?: string;
   attachments?: Attachment[];
   templateVars?: Record<string, any>;
   sourceEntityId?: string;
@@ -39,7 +40,7 @@ serve(async (req) => {
   }
 
   try {
-    const { orgId, to, subject, html, text, attachments, templateVars, sourceEntityId, sourceEntityType }: DispatcherRequest = await req.json();
+    const { orgId, to, subject, html, text, fromName: requestedFromName, attachments, templateVars, sourceEntityId, sourceEntityType }: DispatcherRequest = await req.json();
 
     if (!orgId || !to || !subject || !html) {
       throw new Error("Missing required parameters (orgId, to, subject, html)");
@@ -84,7 +85,8 @@ serve(async (req) => {
       .maybeSingle();
 
     const providerType = settings?.provider_type || "default";
-    const fromName = settings?.from_name || orgData?.name || "Aassay Biz";
+    const rawFromName = (requestedFromName || "").trim() || settings?.from_name || orgData?.name || "Aassay Biz";
+    const fromName = rawFromName.replace(/[\r\n"]/g, "").trim() || "Aassay Biz";
     const fromEmail = settings?.from_email || "no-reply@aassaybiz.com";
     const replyToEmail = settings?.reply_to || orgData?.email || (providerType === "smtp" ? settings?.smtp_user : undefined);
 
