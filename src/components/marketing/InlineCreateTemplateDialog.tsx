@@ -51,6 +51,7 @@ export function InlineCreateTemplateDialog({
   const [emailCfg, setEmailCfg] = useState<PromotionTemplateConfig>(() => getDefaultPromotionConfig(orgBranding));
   const [waBody, setWaBody] = useState("");
   const [waImageUrl, setWaImageUrl] = useState("");
+  const [waCustomLogoUrl, setWaCustomLogoUrl] = useState("");
   const [waShowLogo, setWaShowLogo] = useState(Boolean(orgBranding.logo_url));
   const [waShowCompanyName, setWaShowCompanyName] = useState(true);
   const [waShowContactDetails, setWaShowContactDetails] = useState(Boolean(defaultContact));
@@ -60,6 +61,7 @@ export function InlineCreateTemplateDialog({
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const logoRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (open) {
@@ -68,6 +70,7 @@ export function InlineCreateTemplateDialog({
       setEmailCfg(getDefaultPromotionConfig(orgBranding));
       setWaBody("");
       setWaImageUrl("");
+      setWaCustomLogoUrl("");
       setWaShowLogo(Boolean(orgBranding.logo_url));
       setWaShowCompanyName(true);
       setWaShowContactDetails(Boolean(defaultContact));
@@ -81,6 +84,38 @@ export function InlineCreateTemplateDialog({
     if (!isEmail) return "";
     return buildPromotionEmailHtml(emailCfg, orgBranding, subject || name || orgBranding.name, "Rahul Sharma");
   }, [isEmail, emailCfg, orgBranding, subject, name]);
+
+  const handleUploadLogo = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !file.type.startsWith("image/")) return;
+    setUploading(true);
+    try {
+      const ext = file.name.split(".").pop()?.toLowerCase() || "png";
+      const path = `promotion-logos/${orgId}/${Date.now()}-${Math.random().toString(36).slice(2, 7)}.${ext}`;
+      const { error } = await supabase.storage.from("portal-ads").upload(path, file, { cacheControl: "3600", upsert: false });
+      if (!error) {
+        const { data: pub } = supabase.storage.from("portal-ads").getPublicUrl(path);
+        if (pub?.publicUrl) {
+          if (isEmail) setEmailCfg((p) => ({ ...p, logoUrl: pub.publicUrl, showLogo: true }));
+          else { setWaCustomLogoUrl(pub.publicUrl); setWaShowLogo(true); }
+          toast.success("Custom logo uploaded!");
+          return;
+        }
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === "string") {
+          if (isEmail) setEmailCfg((p) => ({ ...p, logoUrl: reader.result as string, showLogo: true }));
+          else { setWaCustomLogoUrl(reader.result as string); setWaShowLogo(true); }
+          toast.success("Custom logo loaded!");
+        }
+      };
+      reader.readAsDataURL(file);
+    } finally {
+      setUploading(false);
+      e.target.value = "";
+    }
+  };
 
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -129,13 +164,14 @@ export function InlineCreateTemplateDialog({
                 poster: { id: "wa-inline", festival: "Poster", name: name.trim(), url: img },
                 companyName: waCompanyName.trim() || orgBranding.name || "",
                 showLogo: waShowLogo,
+                customLogoUrl: waCustomLogoUrl || undefined,
                 showCompanyName: waShowCompanyName,
                 showContactDetails: waShowContactDetails,
                 contactLine: waContactLine.trim(),
                 greetingText: waBody,
                 subject: "",
               },
-              orgBranding.logo_url || null
+              waCustomLogoUrl || orgBranding.logo_url || null
             );
             const path = `whatsapp-templates/${orgId}/branded-${Date.now()}.png`;
             const { error: upErr } = await supabase.storage.from("portal-ads").upload(path, blob, { contentType: "image/png", upsert: true });
@@ -203,8 +239,24 @@ export function InlineCreateTemplateDialog({
                     <Input value={emailCfg.tagline} onChange={(e) => setEmailCfg((p) => ({ ...p, tagline: e.target.value }))} placeholder="Optional tagline" />
                   </div>
                 </div>
-                <div className="flex items-center justify-between rounded-md border p-2.5">
-                  <div className="flex items-center gap-4">
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="space-y-1">
+                    <Label className="text-xs">Header Color</Label>
+                    <div className="flex items-center gap-1.5">
+                      <input type="color" value={emailCfg.headerColor} onChange={(e) => setEmailCfg((p) => ({ ...p, headerColor: e.target.value }))} className="h-8 w-9 rounded border cursor-pointer bg-white" />
+                      <Input value={emailCfg.headerColor} onChange={(e) => setEmailCfg((p) => ({ ...p, headerColor: e.target.value }))} className="h-8 font-mono text-xs flex-1" />
+                    </div>
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs">Background Color</Label>
+                    <div className="flex items-center gap-1.5">
+                      <input type="color" value={emailCfg.bgColor || "#f1f5f9"} onChange={(e) => setEmailCfg((p) => ({ ...p, bgColor: e.target.value }))} className="h-8 w-9 rounded border cursor-pointer bg-white" />
+                      <Input value={emailCfg.bgColor || "#f1f5f9"} onChange={(e) => setEmailCfg((p) => ({ ...p, bgColor: e.target.value }))} className="h-8 font-mono text-xs flex-1" />
+                    </div>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-2.5">
+                  <div className="flex items-center gap-3">
                     <label className="flex items-center gap-2 text-xs">
                       <Switch checked={emailCfg.showHeader} onCheckedChange={(v) => setEmailCfg((p) => ({ ...p, showHeader: v }))} /> Header
                     </label>
@@ -213,6 +265,15 @@ export function InlineCreateTemplateDialog({
                     </label>
                   </div>
                   <div className="flex items-center gap-1.5">
+                    <input ref={logoRef} type="file" accept="image/*" className="hidden" onChange={handleUploadLogo} />
+                    <Button type="button" variant="outline" size="sm" className="h-7 text-xs" disabled={uploading} onClick={() => logoRef.current?.click()}>
+                      <Upload className="h-3 w-3 mr-1" /> {emailCfg.logoUrl && emailCfg.logoUrl !== orgBranding.logo_url ? "Change Logo" : "Upload Logo"}
+                    </Button>
+                    {emailCfg.logoUrl && emailCfg.logoUrl !== orgBranding.logo_url && (
+                      <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => setEmailCfg((p) => ({ ...p, logoUrl: orgBranding.logo_url || "" }))}>
+                        Reset
+                      </Button>
+                    )}
                     <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={handleUpload} />
                     <Button type="button" variant="outline" size="sm" className="h-7 text-xs" disabled={uploading} onClick={() => fileRef.current?.click()}>
                       {uploading ? <Loader2 className="h-3 w-3 mr-1 animate-spin" /> : <Upload className="h-3 w-3 mr-1" />} Image
@@ -282,7 +343,14 @@ export function InlineCreateTemplateDialog({
                       </div>
                       <div className="grid grid-cols-3 gap-1.5 pt-1 border-t">
                         <label className="flex items-center justify-between gap-1 text-[10px] border rounded px-1.5 py-1">
-                          Logo <Switch checked={waShowLogo} onCheckedChange={setWaShowLogo} />
+                          Logo
+                          <span className="flex items-center gap-1">
+                            <input ref={logoRef} type="file" accept="image/*" className="hidden" onChange={handleUploadLogo} />
+                            <button type="button" onClick={() => logoRef.current?.click()} className="text-primary hover:underline" title="Upload Logo">
+                              <Upload className="h-3 w-3" />
+                            </button>
+                            <Switch checked={waShowLogo} onCheckedChange={setWaShowLogo} />
+                          </span>
                         </label>
                         <label className="flex items-center justify-between gap-1 text-[10px] border rounded px-1.5 py-1">
                           Name <Switch checked={waShowCompanyName} onCheckedChange={setWaShowCompanyName} />
@@ -345,9 +413,9 @@ export function InlineCreateTemplateDialog({
                     <div>
                       <div className="relative">
                         <img src={waImageUrl} alt="Preview" className="w-full h-auto block object-cover" />
-                        {waShowLogo && orgBranding.logo_url && (
+                        {waShowLogo && (waCustomLogoUrl || orgBranding.logo_url) && (
                           <div className="absolute top-2 right-2 bg-white/95 rounded-md px-2 py-1 shadow">
-                            <img src={orgBranding.logo_url} alt="Logo" className="h-6 max-w-[80px] object-contain" />
+                            <img src={waCustomLogoUrl || orgBranding.logo_url || ""} alt="Logo" className="h-6 max-w-[80px] object-contain" />
                           </div>
                         )}
                       </div>

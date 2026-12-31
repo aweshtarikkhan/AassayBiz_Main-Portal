@@ -73,6 +73,7 @@ export default function MarketingTemplatesPage() {
   const [form, setForm] = useState<Partial<Template>>(EMPTY_TEMPLATE);
   const [emailCfg, setEmailCfg] = useState<PromotionTemplateConfig>(() => getDefaultPromotionConfig(org));
   const [waImageUrl, setWaImageUrl] = useState("");
+  const [waCustomLogoUrl, setWaCustomLogoUrl] = useState("");
   const [waShowLogo, setWaShowLogo] = useState(true);
   const [waShowCompanyName, setWaShowCompanyName] = useState(true);
   const [waShowContactDetails, setWaShowContactDetails] = useState(true);
@@ -80,9 +81,12 @@ export default function MarketingTemplatesPage() {
   const [waContactLine, setWaContactLine] = useState("");
   const [showWaPosters, setShowWaPosters] = useState(false);
   const [uploadingImg, setUploadingImg] = useState(false);
+  const [uploadingLogo, setUploadingLogo] = useState(false);
   const [saving, setSaving] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const logoInputRef = useRef<HTMLInputElement>(null);
   const waFileInputRef = useRef<HTMLInputElement>(null);
+  const waLogoInputRef = useRef<HTMLInputElement>(null);
 
   const orgBranding = useMemo(() => {
     const addr = (org as any)?.address;
@@ -154,6 +158,7 @@ export default function MarketingTemplatesPage() {
     setForm({ ...EMPTY_TEMPLATE });
     setEmailCfg(getDefaultPromotionConfig(orgBranding));
     setWaImageUrl("");
+    setWaCustomLogoUrl("");
     setWaShowLogo(Boolean(orgBranding.logo_url));
     setWaShowCompanyName(true);
     setWaShowContactDetails(Boolean(defaultContact));
@@ -218,6 +223,40 @@ export default function MarketingTemplatesPage() {
       toast.error(uploadErr?.message || "Failed to upload poster");
     } finally {
       setUploadingImg(false);
+      e.target.value = "";
+    }
+  };
+
+  const handleCustomLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>, target: "email" | "whatsapp") => {
+    const file = e.target.files?.[0];
+    if (!file || !org?.id) return;
+    if (!file.type.startsWith("image/")) return toast.error("Please select a valid image file");
+    if (file.size > 3 * 1024 * 1024) return toast.error("Logo must be under 3 MB");
+    setUploadingLogo(true);
+    try {
+      const ext = file.name.split(".").pop()?.toLowerCase() || "png";
+      const filePath = `promotion-logos/${org.id}/${Date.now()}-${Math.random().toString(36).slice(2, 7)}.${ext}`;
+      const { error: uploadErr } = await supabase.storage.from("portal-ads").upload(filePath, file, { cacheControl: "3600", upsert: false });
+      if (!uploadErr) {
+        const { data: pub } = supabase.storage.from("portal-ads").getPublicUrl(filePath);
+        if (pub?.publicUrl) {
+          if (target === "email") setEmailCfg((p) => ({ ...p, logoUrl: pub.publicUrl, showLogo: true }));
+          else { setWaCustomLogoUrl(pub.publicUrl); setWaShowLogo(true); }
+          toast.success("Custom logo uploaded!");
+          return;
+        }
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === "string") {
+          if (target === "email") setEmailCfg((p) => ({ ...p, logoUrl: reader.result as string, showLogo: true }));
+          else { setWaCustomLogoUrl(reader.result as string); setWaShowLogo(true); }
+          toast.success("Custom logo loaded!");
+        }
+      };
+      reader.readAsDataURL(file);
+    } finally {
+      setUploadingLogo(false);
       e.target.value = "";
     }
   };
@@ -295,13 +334,14 @@ export default function MarketingTemplatesPage() {
               poster: { id: "wa-tpl", festival: "Poster", name: form.name.trim(), url: effectiveWaImage },
               companyName: waCompanyName.trim() || orgBranding.name,
               showLogo: waShowLogo,
+              customLogoUrl: waCustomLogoUrl || undefined,
               showCompanyName: waShowCompanyName,
               showContactDetails: waShowContactDetails,
               contactLine: waContactLine.trim(),
               greetingText: form.body || "",
               subject: "",
             },
-            orgBranding.logo_url || null
+            waCustomLogoUrl || orgBranding.logo_url || null
           );
           const filePath = `whatsapp-templates/${org.id}/branded-${Date.now()}.png`;
           const { error: upErr } = await supabase.storage
@@ -540,9 +580,9 @@ export default function MarketingTemplatesPage() {
                   <div className="rounded-lg border bg-slate-50/70 p-3 space-y-3">
                     <div className="flex items-center justify-between gap-3">
                       <div className="flex items-center gap-3 min-w-0">
-                        {orgBranding.logo_url ? (
+                        {(emailCfg.logoUrl || orgBranding.logo_url) ? (
                           <img
-                            src={orgBranding.logo_url}
+                            src={emailCfg.logoUrl || orgBranding.logo_url}
                             alt={orgBranding.name}
                             className="h-10 max-w-[110px] object-contain bg-white border rounded p-1 shrink-0"
                           />
@@ -552,15 +592,46 @@ export default function MarketingTemplatesPage() {
                           </div>
                         )}
                         <div className="min-w-0">
-                          <div className="text-sm font-semibold truncate">{orgBranding.name}</div>
+                          <div className="text-sm font-semibold truncate">{emailCfg.companyName || orgBranding.name}</div>
                           <div className="text-[11px] text-muted-foreground">
-                            {orgBranding.logo_url
-                              ? "Sending company's logo will be used automatically."
-                              : "Upload a logo in Settings → Business Profile to show it here."}
+                            {emailCfg.logoUrl && emailCfg.logoUrl !== orgBranding.logo_url
+                              ? "Custom logo selected for this email template."
+                              : orgBranding.logo_url
+                                ? "Default org logo selected. You can upload another logo."
+                                : "Upload a logo for this email template."}
                           </div>
                         </div>
                       </div>
-                      <div className="flex items-center gap-3 shrink-0">
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <input
+                          ref={logoInputRef}
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={(e) => handleCustomLogoUpload(e, "email")}
+                        />
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-7 px-2 text-xs gap-1"
+                          disabled={uploadingLogo}
+                          onClick={() => logoInputRef.current?.click()}
+                        >
+                          <Upload className="h-3 w-3" />
+                          {emailCfg.logoUrl && emailCfg.logoUrl !== orgBranding.logo_url ? "Change Logo" : "Upload Logo"}
+                        </Button>
+                        {emailCfg.logoUrl && emailCfg.logoUrl !== orgBranding.logo_url && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            className="h-7 px-2 text-xs"
+                            onClick={() => setEmailCfg((p) => ({ ...p, logoUrl: orgBranding.logo_url || "" }))}
+                          >
+                            Reset
+                          </Button>
+                        )}
                         {!emailCfg.isFullCustomHtml && (
                           <div className="flex items-center gap-1.5">
                             <Label className="text-xs">Header</Label>
@@ -600,8 +671,8 @@ export default function MarketingTemplatesPage() {
                     </div>
 
                     {!emailCfg.isFullCustomHtml && (
-                      <div className="flex items-center gap-3">
-                        <div className="flex-1">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
                           <Label className="text-xs">Header Color</Label>
                           <div className="flex items-center gap-1.5">
                             <input
@@ -613,7 +684,23 @@ export default function MarketingTemplatesPage() {
                             <Input
                               value={emailCfg.headerColor}
                               onChange={(e) => setEmailCfg((p) => ({ ...p, headerColor: e.target.value }))}
-                              className="w-28 font-mono text-xs"
+                              className="flex-1 font-mono text-xs"
+                            />
+                          </div>
+                        </div>
+                        <div>
+                          <Label className="text-xs">Email Background Color</Label>
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="color"
+                              value={emailCfg.bgColor || "#f1f5f9"}
+                              onChange={(e) => setEmailCfg((p) => ({ ...p, bgColor: e.target.value }))}
+                              className="h-9 w-11 rounded border cursor-pointer p-0.5 bg-white"
+                            />
+                            <Input
+                              value={emailCfg.bgColor || "#f1f5f9"}
+                              onChange={(e) => setEmailCfg((p) => ({ ...p, bgColor: e.target.value }))}
+                              className="flex-1 font-mono text-xs"
                             />
                           </div>
                         </div>
@@ -848,7 +935,13 @@ export default function MarketingTemplatesPage() {
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 border-t">
                           <div className="flex items-center justify-between gap-2 rounded border px-2 py-1.5">
                             <Label className="text-[11px]">Show Logo</Label>
-                            <Switch checked={waShowLogo} onCheckedChange={setWaShowLogo} />
+                            <div className="flex items-center gap-1">
+                              <input ref={waLogoInputRef} type="file" accept="image/*" className="hidden" onChange={(e) => handleCustomLogoUpload(e, "whatsapp")} />
+                              <Button type="button" variant="ghost" size="sm" className="h-5 px-1.5 text-[10px]" onClick={() => waLogoInputRef.current?.click()}>
+                                <Upload className="h-3 w-3" />
+                              </Button>
+                              <Switch checked={waShowLogo} onCheckedChange={setWaShowLogo} />
+                            </div>
                           </div>
                           <div className="flex items-center justify-between gap-2 rounded border px-2 py-1.5">
                             <Label className="text-[11px]">Company Name</Label>
@@ -923,9 +1016,9 @@ export default function MarketingTemplatesPage() {
                       <div>
                         <div className="relative">
                           <img src={waImageUrl} alt="WhatsApp Poster Preview" className="w-full h-auto block object-cover" />
-                          {waShowLogo && orgBranding.logo_url && (
+                          {waShowLogo && (waCustomLogoUrl || orgBranding.logo_url) && (
                             <div className="absolute top-2 right-2 bg-white/95 rounded-md px-2 py-1 shadow">
-                              <img src={orgBranding.logo_url} alt="Logo" className="h-6 max-w-[80px] object-contain" />
+                              <img src={waCustomLogoUrl || orgBranding.logo_url} alt="Logo" className="h-6 max-w-[80px] object-contain" />
                             </div>
                           )}
                         </div>

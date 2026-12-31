@@ -6,7 +6,9 @@ export interface PromotionTemplateConfig {
   tagline: string;
   showHeader: boolean;
   showLogo: boolean;
+  logoUrl?: string;
   headerColor: string;
+  bgColor?: string;
   imageUrl: string;
   imageAlt: string;
   imagePlacement: ImagePlacement;
@@ -43,7 +45,9 @@ export function getDefaultPromotionConfig(org?: OrgBrandingLike | null): Promoti
     tagline,
     showHeader: true,
     showLogo: true,
+    logoUrl: (org?.logo_url || "").trim(),
     headerColor: "#1e3a8a",
+    bgColor: "#f1f5f9",
     imageUrl: "",
     imageAlt: org?.name ? `${org.name} Banner` : "Campaign Banner",
     imagePlacement: "after_header",
@@ -122,9 +126,10 @@ export function buildPromotionEmailHtml(
   sampleName = "{{name}}"
 ): string {
   const orgName = (cfg.companyName?.trim() || org?.name || "Your Company").trim();
-  const logoUrl = (org?.logo_url || "").trim();
+  const logoUrl = (cfg.logoUrl?.trim() || org?.logo_url || "").trim();
   const tagline = (cfg.tagline || "").trim();
   const headerColor = cfg.headerColor || "#1e3a8a";
+  const bgColor = (cfg.bgColor || "#f1f5f9").trim();
   const imgBlock = renderImageBlock(cfg);
 
   const logoImgHtml = logoUrl
@@ -191,8 +196,8 @@ export function buildPromotionEmailHtml(
 
   const footerContact = [org?.phone, org?.email].filter(Boolean).map(escapeHtml).join(" &bull; ");
 
-  return `<div style="background-color:#f1f5f9;padding:28px 12px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1e293b;">
-  <table align="center" border="0" cellpadding="0" cellspacing="0" width="100%" style="max-width:600px;background-color:#ffffff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;box-shadow:0 4px 12px rgba(0,0,0,0.05);margin:0 auto;">
+  return `<div style="background-color:${escapeHtml(bgColor)};padding:28px 12px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1e293b;">
+  <table align="center" border="0" cellpadding="0" cellspacing="0" width="100%" style="max-width:720px;background-color:#ffffff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;box-shadow:0 4px 12px rgba(0,0,0,0.05);margin:0 auto;">
     ${topHeroImage}
     ${headerRow}
     <tr>

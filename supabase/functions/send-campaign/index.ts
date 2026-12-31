@@ -281,21 +281,22 @@ async function processCampaignJob(supabase: any, campaignId: string, jobId?: str
             } catch {}
           }
           const effectiveOrgName = (tplMeta.companyName || orgName || "Our Company").trim();
+          const effectiveLogoUrl = (String(tplMeta.logoUrl || "").trim() || orgLogoUrl || "").trim();
           const effectiveTagline = (tplMeta.tagline ?? orgTagline ?? "").trim();
           const effectiveImageUrl = String(tplMeta.imageUrl || "").trim();
           const effectiveImageWidth = String(tplMeta.imageWidth || "100%").trim();
           const imgBlock = effectiveImageUrl
             ? `<div style="text-align:center;margin:16px 0;"><img src="${effectiveImageUrl}" alt="${effectiveOrgName}" style="width:${effectiveImageWidth};max-width:100%;height:auto;border-radius:8px;display:block;margin:0 auto;border:0;" /></div>`
             : "";
-          const logoHtml = orgLogoUrl
-            ? `<img src="${orgLogoUrl}" alt="${effectiveOrgName}" style="max-height:48px;max-width:200px;width:auto;height:auto;display:block;object-fit:contain;margin:0 auto;" />`
+          const logoHtml = effectiveLogoUrl
+            ? `<img src="${effectiveLogoUrl}" alt="${effectiveOrgName}" style="max-height:48px;max-width:200px;width:auto;height:auto;display:block;object-fit:contain;margin:0 auto;" />`
             : effectiveOrgName;
 
           const rawRendered = body
             .replace(/<!--AASSAY_TPL_META:[\s\S]*?-->/g, "")
             .replaceAll("{{org_name}}", effectiveOrgName)
             .replaceAll("{{company_name}}", effectiveOrgName)
-            .replaceAll("{{company_logo}}", orgLogoUrl)
+            .replaceAll("{{company_logo}}", effectiveLogoUrl)
             .replaceAll("{{tagline}}", effectiveTagline)
             .replaceAll("{{logo}}", logoHtml)
             .replaceAll("{{image_url}}", effectiveImageUrl)
@@ -326,11 +327,11 @@ async function processCampaignJob(supabase: any, campaignId: string, jobId?: str
             ? rawRendered
             : `
             <div style="background-color: #f1f5f9; padding: 32px 16px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #1e293b;">
-              <table align="center" border="0" cellpadding="0" cellspacing="0" width="100%" style="max-width: 600px; background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05); margin: 0 auto;">
+              <table align="center" border="0" cellpadding="0" cellspacing="0" width="100%" style="max-width: 720px; background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05); margin: 0 auto;">
                 <tr>
                   <td style="background: linear-gradient(135deg, #1e3a8a 0%, #2563eb 100%); padding: 32px 24px 28px; text-align: center;">
-                    ${orgLogoUrl ? `<div style="background-color: #ffffff; display: inline-block; padding: 8px 20px; border-radius: 10px; box-shadow: 0 4px 8px rgba(0, 0, 0, 0.12); margin-bottom: 16px;">
-                      <img src="${orgLogoUrl}" alt="${effectiveOrgName}" style="height: 38px; max-height: 38px; width: auto; max-width: 200px; display: block; object-fit: contain; margin: 0 auto;" />
+                    ${effectiveLogoUrl ? `<div style="background-color: #ffffff; display: inline-block; padding: 8px 20px; border-radius: 10px; box-shadow: 0 4px 8px rgba(0, 0, 0, 0.12); margin-bottom: 16px;">
+                      <img src="${effectiveLogoUrl}" alt="${effectiveOrgName}" style="height: 38px; max-height: 38px; width: auto; max-width: 200px; display: block; object-fit: contain; margin: 0 auto;" />
                     </div>` : ""}
                     <h1 style="margin: 0; color: #ffffff; font-size: 22px; font-weight: 700; letter-spacing: -0.5px;">${effectiveOrgName}</h1>
                     ${effectiveTagline ? `<div style="font-size: 13px; font-weight: 500; color: #bfdbfe; margin-top: 6px;">${effectiveTagline}</div>` : ""}

@@ -364,6 +364,7 @@ export default function CampaignsPage() {
           showHeader: false,
           showLogo: false,
           headerColor: "#1e3a8a",
+          bgColor: posterSelection.bgColor || "#f1f5f9",
           imageUrl: imgUrl,
           imageAlt: `${posterSelection.poster.festival} Poster`,
           imagePlacement: "top",

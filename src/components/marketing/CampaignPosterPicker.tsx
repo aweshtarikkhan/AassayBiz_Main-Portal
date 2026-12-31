@@ -18,11 +18,13 @@ export interface BrandedPosterSelection {
   poster: PosterItem;
   companyName: string;
   showLogo: boolean;
+  customLogoUrl?: string;
   showCompanyName: boolean;
   showContactDetails: boolean;
   contactLine: string;
   greetingText: string;
   subject: string;
+  bgColor?: string;
 }
 
 const posterModules = import.meta.glob("../../assets/posters/**/*.png", {
@@ -79,9 +81,10 @@ export async function renderBrandedPosterBlob(
   ctx.drawImage(bg, 0, 0, w, h);
 
   // Optional logo badge (top-right)
-  if (selection.showLogo && logoUrl) {
+  const effectiveLogo = (selection.customLogoUrl || logoUrl || "").trim();
+  if (selection.showLogo && effectiveLogo) {
     try {
-      const logo = await loadImage(logoUrl);
+      const logo = await loadImage(effectiveLogo);
       const maxLogoW = Math.round(w * 0.2);
       const maxLogoH = Math.round(h * 0.085);
       const scale = Math.min(maxLogoW / logo.naturalWidth, maxLogoH / logo.naturalHeight, 1);
@@ -327,6 +330,20 @@ export function CampaignPosterPicker({
   onChange,
 }: Props) {
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
+  const logoInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleUploadCustomLogo = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !file.type.startsWith("image/") || !value) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        onChange({ ...value, customLogoUrl: reader.result, showLogo: true });
+      }
+    };
+    reader.readAsDataURL(file);
+    e.target.value = "";
+  };
 
   const pickPoster = (poster: PosterItem) => {
     const companyName = value?.companyName || orgName || "Your Company";
@@ -339,6 +356,7 @@ export function CampaignPosterPicker({
       contactLine: value ? value.contactLine : defaultContactLine,
       greetingText: `Hi {{name}},\n\nWishing you and everyone at {{company}} a very Happy ${poster.festival}! May this season bring joy, good health, and prosperity.\n\nWarm Regards,\nTeam ${companyName}`,
       subject: `Happy ${poster.festival} from ${companyName}!`,
+      bgColor: value?.bgColor || "#f1f5f9",
     });
   };
 
@@ -397,9 +415,9 @@ export function CampaignPosterPicker({
                   backgroundPosition: "center",
                 }}
               />
-              {value.showLogo && orgLogoUrl && (
+              {value.showLogo && (value.customLogoUrl || orgLogoUrl) && (
                 <div className="absolute top-2 right-2 bg-white/95 rounded-md px-2 py-1 shadow">
-                  <img src={orgLogoUrl} alt="Logo" className="h-7 max-w-[90px] object-contain" />
+                  <img src={value.customLogoUrl || orgLogoUrl || ""} alt="Logo" className="h-7 max-w-[90px] object-contain" />
                 </div>
               )}
             </div>
@@ -422,12 +440,42 @@ export function CampaignPosterPicker({
               <span className="text-[10px] text-muted-foreground">Show on poster:</span>
             </div>
             <div className="grid grid-cols-1 gap-2 rounded-md border bg-background p-2.5">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <Label className="text-xs">Show Logo</Label>
-                <Switch
-                  checked={value.showLogo}
-                  onCheckedChange={(chk) => onChange({ ...value, showLogo: chk })}
-                />
+                <div className="flex items-center gap-1.5">
+                  <input
+                    ref={logoInputRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={handleUploadCustomLogo}
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-6 px-2 text-[10px]"
+                    onClick={() => logoInputRef.current?.click()}
+                  >
+                    <Upload className="h-3 w-3 mr-1" />
+                    {value.customLogoUrl ? "Change" : "Upload Logo"}
+                  </Button>
+                  {value.customLogoUrl && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-6 px-1.5 text-[10px]"
+                      onClick={() => onChange({ ...value, customLogoUrl: "" })}
+                    >
+                      Reset
+                    </Button>
+                  )}
+                  <Switch
+                    checked={value.showLogo}
+                    onCheckedChange={(chk) => onChange({ ...value, showLogo: chk })}
+                  />
+                </div>
               </div>
               <div className="flex items-center justify-between">
                 <Label className="text-xs">Show Company Name</Label>
@@ -466,14 +514,43 @@ export function CampaignPosterPicker({
               </div>
             )}
             {channel === "email" && (
-              <div className="space-y-1">
-                <Label className="text-xs">Email Subject</Label>
-                <Input
-                  value={value.subject}
-                  onChange={(e) => onChange({ ...value, subject: e.target.value })}
-                  className="h-8 text-xs"
-                />
-              </div>
+              <>
+                <div className="space-y-1">
+                  <Label className="text-xs">Email Subject</Label>
+                  <Input
+                    value={value.subject}
+                    onChange={(e) => onChange({ ...value, subject: e.target.value })}
+                    className="h-8 text-xs"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">Email Background Color</Label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="color"
+                      value={value.bgColor || "#f1f5f9"}
+                      onChange={(e) => onChange({ ...value, bgColor: e.target.value })}
+                      className="h-8 w-10 rounded border cursor-pointer bg-background"
+                    />
+                    <Input
+                      value={value.bgColor || "#f1f5f9"}
+                      onChange={(e) => onChange({ ...value, bgColor: e.target.value })}
+                      className="h-8 text-xs font-mono flex-1"
+                      placeholder="#f1f5f9"
+                    />
+                    {["#f1f5f9", "#ffffff", "#0f172a", "#fef3c7", "#fff1f2"].map((sw) => (
+                      <button
+                        key={sw}
+                        type="button"
+                        title={sw}
+                        onClick={() => onChange({ ...value, bgColor: sw })}
+                        className="h-6 w-6 rounded border shrink-0"
+                        style={{ backgroundColor: sw }}
+                      />
+                    ))}
+                  </div>
+                </div>
+              </>
             )}
             <div className="space-y-1">
               <Label className="text-xs">Greeting Message</Label>
