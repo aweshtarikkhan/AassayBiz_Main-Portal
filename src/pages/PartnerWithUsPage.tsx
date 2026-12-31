@@ -64,6 +64,7 @@ export default function PartnerWithUsPage() {
       });
 
       if (error) throw error;
+      window.dispatchEvent(new Event("aassay:form-saved"));
 
       toast({
         title: "Request Submitted!",
@@ -73,6 +74,7 @@ export default function PartnerWithUsPage() {
 
       setFormData({ name: "", city: "", email: "", mobile: "", message: "" });
     } catch (err: any) {
+      window.dispatchEvent(new Event("aassay:form-error"));
       toast({ title: "Error", description: err.message, variant: "destructive" });
     } finally {
       setLoading(false);
@@ -93,10 +95,10 @@ export default function PartnerWithUsPage() {
             <div className="absolute bottom-0 left-0 w-60 h-60 bg-[#28166f]/60 rounded-full blur-[70px] translate-y-1/3 -translate-x-1/3 pointer-events-none" />
 
             <div className="relative z-10">
-              <h2 className="text-2xl sm:text-3xl font-black text-white tracking-tight mb-2 leading-tight">
+              <h1 className="text-2xl sm:text-3xl font-black text-white tracking-tight mb-2 leading-tight">
                 Let's Build Something{" "}
                 <span className="text-[#e77817]">Great Together</span>
-              </h2>
+              </h1>
               <p className="text-xs sm:text-sm text-slate-300 leading-relaxed mb-6">
                 Whether you're an independent consultant, a growing agency, or a chartered accountant managing multiple businesses — our partnership program is designed for you. Share your details and our team will reach out within 24 hours
               </p>
@@ -130,7 +132,7 @@ export default function PartnerWithUsPage() {
                 </div>
               </div>
 
-              <form onSubmit={handleSubmit} className="space-y-3.5">
+              <form data-marketing="" onSubmit={handleSubmit} className="space-y-3.5">
                 {/* Row 1: Full Name & City */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>

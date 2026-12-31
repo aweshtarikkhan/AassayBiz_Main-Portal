@@ -187,6 +187,7 @@ export default function BookDemoPage() {
         variant: "default",
       });
     } catch (err: any) {
+      window.dispatchEvent(new Event("aassay:form-error"));
       console.error("Demo submission error:", err);
       toast({
         title: "Submission Failed",
@@ -379,7 +380,7 @@ export default function BookDemoPage() {
                     </div>
                   </div>
                 ) : (
-                  <form onSubmit={handleSubmit} className="space-y-4">
+                  <form data-marketing="" onSubmit={handleSubmit} className="space-y-4">
                     <div>
                       <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
                         Schedule Your Live Online Demo

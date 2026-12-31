@@ -19,7 +19,8 @@ for (const url of urls) {
     assert(existsSync(join(folder,asset)),asset);
   }
   if (["/contact","/partner","/book-demo"].includes(path)) {
-    assert(html.includes('<div id="root"></div>'));
+    assert(html.includes("data-prerendered") && html.includes("<h1"));
+    assert(html.includes('<form inert="" data-marketing=""'));
   } else {
     assert(html.includes("data-prerendered") && html.includes("<h1"));
     assert(!html.includes("<form"));

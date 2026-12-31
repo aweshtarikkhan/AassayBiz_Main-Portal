@@ -66,6 +66,7 @@ export default function ContactUsPage() {
       });
 
       if (error) throw error;
+      window.dispatchEvent(new Event("aassay:form-saved"));
 
       toast({
         title: "Message Sent!",
@@ -81,6 +82,7 @@ export default function ContactUsPage() {
         message: "",
       });
     } catch (err: any) {
+      window.dispatchEvent(new Event("aassay:form-error"));
       toast({ title: "Submission Failed", description: err.message || "Something went wrong", variant: "destructive" });
     } finally {
       setLoading(false);
@@ -102,12 +104,12 @@ export default function ContactUsPage() {
                   <Send className="w-5 h-5 text-white" />
                 </div>
                 <div>
-                  <h3 className="text-xl font-black text-slate-900 leading-tight">Send Us a Message</h3>
+                  <h1 className="text-xl font-black text-slate-900 leading-tight">Send Us a Message</h1>
                   <p className="text-xs text-slate-500">Fill in the form below and our team will get back to you shortly</p>
                 </div>
               </div>
 
-              <form onSubmit={handleSubmit} className="space-y-3.5 sm:space-y-4">
+              <form data-marketing="" onSubmit={handleSubmit} className="space-y-3.5 sm:space-y-4">
                 {/* Row 1: Full Name & Mobile */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-3.5">
                   <div>

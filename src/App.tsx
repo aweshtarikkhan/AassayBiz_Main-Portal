@@ -84,7 +84,7 @@ export async function preparePublicPage(path: string) {
 }
 const LandingPage = publicPage("/", () => import("./pages/LandingPage"));
 const PricingPage = publicPage("/pricing", () => import("./pages/PricingPage"));
-const BookDemoPage = lazy(() => import("./pages/BookDemoPage"));
+const BookDemoPage = publicPage("/book-demo", () => import("./pages/BookDemoPage"));
 const ChatUIPage = lazy(() => import("./pages/ChatUIPage"));
 const VendorsPage = lazy(() => import("./pages/VendorsPage"));
 const VendorDetailPage = lazy(() => import("./pages/VendorDetailPage"));
@@ -144,8 +144,8 @@ const BrochurePage = lazy(() => import("./pages/BrochurePage"));
 const PamphletPage = lazy(() => import("./pages/PamphletPage"));
 const SocialLaunchPostsPage = lazy(() => import("./pages/SocialLaunchPostsPage"));
 const SupportPage = lazy(() => import("./pages/SupportPage"));
-const ContactUsPage = lazy(() => import("./pages/ContactUsPage"));
-const PartnerWithUsPage = lazy(() => import("./pages/PartnerWithUsPage"));
+const ContactUsPage = publicPage("/contact", () => import("./pages/ContactUsPage"));
+const PartnerWithUsPage = publicPage("/partner", () => import("./pages/PartnerWithUsPage"));
 const PartnerPortalPage = lazy(() => import("./pages/PartnerPortalPage"));
 const PartnerLoginPage = lazy(() => import("./pages/PartnerLoginPage"));
 const PartnerRegisterPage = lazy(() => import("./pages/PartnerRegisterPage"));

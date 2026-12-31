@@ -30,6 +30,7 @@ export async function renderPublicPages(logo: string) {
     const { render } = await server.ssrLoadModule("/render-public.tsx");
     const views = new Map<string,string>();
     for (const [route,name] of Object.entries({
+      "/contact":"ContactUsPage", "/partner":"PartnerWithUsPage", "/book-demo":"BookDemoPage",
       "/":"LandingPage", "/pricing":"PricingPage",
       "/privacy-policy":"PrivacyPolicyPage", "/refund-policy":"RefundPolicyPage",
       "/terms-of-service":"TermsOfServicePage"
@@ -39,7 +40,8 @@ export async function renderPublicPages(logo: string) {
       if (!html.includes("<h1") || html.includes("/src/assets/") || html.includes("<script src=")) {
         throw new Error("Unexpected static content on "+route);
       }
-      views.set(route,html);
+      // Prevent native form submission before React attaches the submit handler.
+      views.set(route,html.replaceAll("<form ", '<form inert="" '));
     }
     return views;
   } finally {

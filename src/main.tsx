@@ -209,7 +209,8 @@ if (root.dataset.prerendered) {
       personalized = localStorage.getItem("satah-lang") === "hi" ||
       localStorage.getItem("assaybiz_platform_socials") || location.hash || location.search;
     } catch { personalized = true; }
-    if (personalized) mount();
+    // Replace inert form snapshots with fresh controls (local dates and React IDs).
+    if (personalized || root.querySelector("form[data-marketing]")) mount();
     else hydrateRoot(root, app);
   }, mount);
 } else {

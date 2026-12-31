@@ -4,6 +4,17 @@ import { useAuth } from "@/lib/auth";
 
 const pages = new Set(["/", "/pricing", "/book-demo", "/contact", "/contact-us", "/partner", "/partner-with-us"]);
 const key = "aassay.analytics.v1";
+// Only accept campaign tokens on public routes. Never forward arbitrary query strings.
+export function marketingUrl(search = "", hash = "") {
+  if (hash && !["#features", "#pricing", "#faq"].includes(hash)) return false;
+  const params = new URLSearchParams(search);
+  for (const [key, value] of params) {
+    if (!/^(utm_(source|medium|campaign|content|term|id)|gclid|gbraid|wbraid|fbclid|msclkid)$/.test(key)
+        || params.getAll(key).length !== 1 || !/^[a-zA-Z0-9_. ~-]{1,160}$/.test(value)
+        || (key.startsWith("utm_") && /\d{9}/.test(value))) return false;
+  }
+  return true;
+}
 let started = false;
 let lastPage = "";
 
@@ -15,7 +26,7 @@ function sendPageView(layer: unknown[], pathname: string, previous: string) {
   }
   gtag("event", "page_view", {
     send_to: "G-2TH29C06FV",
-    page_location: location.origin + pathname,
+    page_location: location.origin + pathname + location.search,
     page_referrer: location.origin + previous,
     page_title: pathname === "/" ? "Aassay Biz" : pathname.slice(1),
   });
@@ -30,7 +41,7 @@ export function MarketingAnalytics({ children }: { children: ReactNode }) {
   });
   const [editing, setEditing] = useState(false);
   const eligible = /^GTM-[A-Z0-9]+$/.test(id || "") && !session && !loading &&
-    pages.has(pathname) && !hash && !search;
+    pages.has(pathname) && marketingUrl(search, hash);
   const allowed = eligible && choice === "allow";
   // Removing the script alone cannot remove listeners installed by third-party tags.
   const reset = started && (!allowed && (!loading || !!session || !pages.has(pathname)));
@@ -60,6 +71,35 @@ export function MarketingAnalytics({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!allowed || reset || id !== "GTM-TQJ9TMR5") return;
+    const emit = (event: string) => {
+      (window as Window & { dataLayer?: unknown[] }).dataLayer?.push({ event });
+    };
+    const form = pathname === "/book-demo" ? "demo" :
+      pathname.startsWith("/contact") ? "contact" : pathname.startsWith("/partner") ? "partner" : null;
+    let began = false;
+    function onInput(e: Event) {
+      if (!began && form && e.target instanceof Element && e.target.closest("main form, form[data-marketing]")) {
+        began = true;
+        emit(form + "_form_start");
+      }
+    }
+    function onClick(e: MouseEvent) {
+      const link = e.target instanceof Element && e.target.closest("a[href]");
+      if (!(link instanceof HTMLAnchorElement)) return;
+      if (link.protocol === "tel:") emit("phone_click");
+      else if (link.protocol === "mailto:") emit("email_click");
+      else if (["wa.me", "api.whatsapp.com"].includes(link.hostname)) emit("whatsapp_click");
+      else if (link.origin === location.origin) {
+        if (link.pathname === "/book-demo") emit("book_demo_click");
+        if (link.pathname === "/pricing") emit("pricing_click");
+      }
+    }
+    function onError() {
+      if (form) emit(form + "_form_error");
+    }
+    function onSaved() {
+      if (form === "contact" || form === "partner") emit(form + "_submit");
+    }
     function trackDemo() {
       const layer = (window as Window & { dataLayer?: unknown[] }).dataLayer;
       function gtag(...args: unknown[]) {
@@ -69,8 +109,18 @@ export function MarketingAnalytics({ children }: { children: ReactNode }) {
       gtag("event", "generate_lead", { send_to: "G-2TH29C06FV", method: "demo_request" });
     }
     window.addEventListener("aassay:demo-saved", trackDemo);
-    return () => window.removeEventListener("aassay:demo-saved", trackDemo);
-  }, [allowed, reset, id]);
+    document.addEventListener("click", onClick, true);
+    document.addEventListener("input", onInput, true);
+    window.addEventListener("aassay:form-error", onError);
+    window.addEventListener("aassay:form-saved", onSaved);
+    return () => {
+      window.removeEventListener("aassay:demo-saved", trackDemo);
+      document.removeEventListener("click", onClick, true);
+      document.removeEventListener("input", onInput, true);
+      window.removeEventListener("aassay:form-error", onError);
+      window.removeEventListener("aassay:form-saved", onSaved);
+    };
+  }, [allowed, reset, id, pathname]);
 
   function decide(value: string) {
     try { localStorage.setItem(key, value); } catch { /* In-memory choice only. */ }
