@@ -16,6 +16,7 @@ import {
   type BrandedPosterSelection,
   renderBrandedPosterBlob,
 } from "@/components/marketing/CampaignPosterPicker";
+import { InlineCreateTemplateDialog } from "@/components/marketing/InlineCreateTemplateDialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -168,6 +169,7 @@ export default function CampaignsPage() {
   const [posterSelection, setPosterSelection] = useState<BrandedPosterSelection | null>(null);
   const [uploadedPosterUrl, setUploadedPosterUrl] = useState<string>("");
   const [preparingPoster, setPreparingPoster] = useState(false);
+  const [createTplOpen, setCreateTplOpen] = useState(false);
 
   const load = async () => {
     if (!org) return;
@@ -918,7 +920,7 @@ export default function CampaignsPage() {
                     <ImageIcon className="h-3.5 w-3.5 mr-1.5" />
                     {step2Mode === "posters" ? "Back to Templates" : "Festival Posters"}
                   </Button>
-                  <Button type="button" variant="outline" size="sm" onClick={() => { setOpen(false); navigate("/marketing/templates"); }}>
+                  <Button type="button" variant="outline" size="sm" onClick={() => setCreateTplOpen(true)}>
                     <Plus className="h-3.5 w-3.5 mr-1.5" /> Create New
                   </Button>
                 </div>
@@ -1166,6 +1168,27 @@ export default function CampaignsPage() {
           )}
         </DialogContent>
       </Dialog>
+
+      {org?.id && (
+        <InlineCreateTemplateDialog
+          open={createTplOpen}
+          onOpenChange={setCreateTplOpen}
+          channel={form.channel === "whatsapp" ? "whatsapp" : "email"}
+          orgId={org.id}
+          orgBranding={{
+            name: org.name || "Your Company",
+            logo_url: org.logo_url || null,
+            tagline: (org.address as any)?.tagline || "",
+            email: org.email || null,
+            phone: org.phone || null,
+          }}
+          onCreated={(created) => {
+            setTemplates((prev) => [created, ...prev]);
+            setStep2Mode("templates");
+            setForm((prev: any) => ({ ...prev, template_id: created.id }));
+          }}
+        />
+      )}
     </div>
   );
 }

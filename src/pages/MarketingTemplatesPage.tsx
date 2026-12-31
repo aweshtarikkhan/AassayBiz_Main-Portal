@@ -447,9 +447,9 @@ export default function MarketingTemplatesPage() {
         </CardContent>
       </Card>
 
-      {/* Template Editor Dialog (2-column with Live Preview for Email) */}
+      {/* Template Editor Dialog (2-column with Live Preview for Email & WhatsApp) */}
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className={isEmail ? "max-w-6xl w-[96vw] max-h-[92vh] overflow-hidden flex flex-col" : "max-w-2xl"}>
+        <DialogContent className="max-w-6xl w-[96vw] max-h-[92vh] overflow-hidden flex flex-col">
           <DialogHeader>
             <DialogTitle className="flex items-center justify-between pr-6">
               <span>{form.id ? "Edit" : "New"} Promotion Template</span>
@@ -489,7 +489,7 @@ export default function MarketingTemplatesPage() {
             </DialogTitle>
           </DialogHeader>
 
-          <div className={isEmail ? "grid grid-cols-1 lg:grid-cols-2 gap-5 overflow-y-auto pr-1 flex-1 min-h-0" : "space-y-3"}>
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 overflow-y-auto pr-1 flex-1 min-h-0">
             {/* LEFT: Editor Controls */}
             <div className="space-y-4">
               <div className="grid grid-cols-2 gap-3">
@@ -911,14 +911,14 @@ export default function MarketingTemplatesPage() {
 
             {/* RIGHT: Live Preview */}
             {!isEmail && (
-              <div className="flex flex-col border rounded-lg overflow-hidden bg-[#efeae2] min-h-[360px]">
+              <div className="flex flex-col border rounded-lg overflow-hidden bg-[#efeae2] min-h-[420px]">
                 <div className="flex items-center justify-between px-3 py-2 bg-[#075e54] text-white">
                   <div className="text-xs font-semibold flex items-center gap-1.5">
-                    <Eye className="h-3.5 w-3.5" /> WhatsApp Preview
+                    <Eye className="h-3.5 w-3.5" /> WhatsApp Live Preview
                   </div>
                 </div>
-                <div className="flex-1 p-4 overflow-auto">
-                  <div className="bg-white rounded-lg overflow-hidden shadow-sm max-w-sm">
+                <div className="flex-1 p-4 overflow-auto flex justify-center items-start">
+                  <div className="bg-white rounded-lg overflow-hidden shadow-sm w-full max-w-sm">
                     {waImageUrl && (
                       <div>
                         <div className="relative">
