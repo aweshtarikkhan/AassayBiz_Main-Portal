@@ -39,3 +39,5 @@ all_dollars.txt
 combined_patch.sql
 docker-compose-ec2.yml
 update-compose.sh
+!seo-compress.mjs
+!verify-public-build.mjs

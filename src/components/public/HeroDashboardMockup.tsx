@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import logoImg from "@/assets/logo.png";
+import logoImg from "@/assets/public-brand.webp";
 import {
   LayoutDashboard,
   Briefcase,
@@ -569,7 +569,7 @@ export function HeroDashboardMockup() {
               {/* Real AssayBiz Logo on crisp container */}
               <div className="mb-2 px-0 sm:px-0.5 shrink-0">
                 <div className="bg-white px-1 sm:px-2 py-1 rounded-md shadow-xs w-full flex items-center justify-center border border-white/20">
-                  <img src={logoImg} alt="Aassay Biz" className="h-3.5 sm:h-5 w-auto object-contain" />
+                  <img src={logoImg} width={3718} height={897} alt="Aassay Biz" className="h-3.5 sm:h-5 w-auto object-contain" />
                 </div>
               </div>
 

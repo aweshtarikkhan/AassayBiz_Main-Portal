@@ -37,10 +37,10 @@ export default defineConfig(({ mode }) => ({
           ],
           'supabase-vendor': ['@supabase/supabase-js'],
           'chart-vendor': ['recharts'],
-          'pdf-vendor': ['jspdf', 'html2canvas'],
+          // Keep Vite's shared preload helper independent of PDF libraries.
           'excel-vendor': ['exceljs', 'papaparse'],
           'utils-vendor': ['date-fns', 'zod', 'zustand', 'react-hook-form', '@hookform/resolvers'],
-          'ai-vendor': ['@google/generative-ai', '@imgly/background-removal']
+          // Chat and background-removal code load at their individual call sites.
         }
       }
     },

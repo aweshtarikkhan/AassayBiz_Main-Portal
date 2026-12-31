@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect } from "react";
+import { lazy, Suspense, useEffect, type ComponentType } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Route, Routes, Navigate, useNavigate, useLocation } from "react-router-dom";
 import { Toaster as Sonner } from "@/components/ui/sonner";
@@ -7,11 +7,11 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { AuthProvider, RequireAuth } from "@/lib/auth";
 import { PublicSeo } from "@/components/PublicSeo";
 import { MarketingAnalytics } from "@/components/MarketingAnalytics";
-import { AppLayout } from "@/components/layout/AppLayout";
-import { FeatureGuard } from "@/components/layout/FeatureGuard";
+const AppLayout = lazy(() => import("@/components/layout/AppLayout").then(m => ({ default: m.AppLayout })));
+const FeatureGuard = lazy(() => import("@/components/layout/FeatureGuard").then(m => ({ default: m.FeatureGuard })));
 import { useFeatureStore } from "@/store/feature-store";
 import { useAppStore } from "@/store/app-store";
-import { AddonPurchaseGate } from "@/components/shared/AddonPurchaseGate";
+const AddonPurchaseGate = lazy(() => import("@/components/shared/AddonPurchaseGate").then(m => ({ default: m.AddonPurchaseGate })));
 import { resolveOrgModuleAccess } from "@/lib/subscription";
 
 const SalesReportsPage = lazy(() => import("./pages/SalesReportsPage"));
@@ -64,8 +64,26 @@ const ProfitLossPage = lazy(() => import("./pages/ProfitLossPage"));
 const RecurringInvoicesPage = lazy(() => import("./pages/RecurringInvoicesPage"));
 const GstReturnsPage = lazy(() => import("./pages/GstReturnsPage"));
 const DemoAutoLoginPage = lazy(() => import("./pages/DemoAutoLoginPage"));
-const LandingPage = lazy(() => import("./pages/LandingPage"));
-const PricingPage = lazy(() => import("./pages/PricingPage"));
+// Keep the server-rendered public page visible until its own route code is ready.
+const publicLoaders: Record<string, () => Promise<{default: ComponentType}>> = {};
+let initialPage: ComponentType | undefined;
+let initialPath = "";
+function publicPage(path: string, load: () => Promise<{default: ComponentType}>) {
+  publicLoaders[path] = load;
+  const LazyPage = lazy(load);
+  return function PublicRoute() {
+    const Page = path === initialPath && initialPage ? initialPage : LazyPage;
+    return <Page />;
+  };
+}
+export async function preparePublicPage(path: string) {
+  const load = publicLoaders[path];
+  if (!load) return;
+  initialPage = (await load()).default;
+  initialPath = path;
+}
+const LandingPage = publicPage("/", () => import("./pages/LandingPage"));
+const PricingPage = publicPage("/pricing", () => import("./pages/PricingPage"));
 const BookDemoPage = lazy(() => import("./pages/BookDemoPage"));
 const ChatUIPage = lazy(() => import("./pages/ChatUIPage"));
 const VendorsPage = lazy(() => import("./pages/VendorsPage"));
@@ -135,11 +153,11 @@ const PartnerDashboardPage = lazy(() => import("./pages/PartnerDashboardPage"));
 const HRFeaturesPage = lazy(() => import("./pages/HRFeaturesPage"));
 const CRMFeaturesPage = lazy(() => import("./pages/CRMFeaturesPage"));
 const MarketingFeaturesPage = lazy(() => import("./pages/MarketingFeaturesPage"));
-const PrivacyPolicyPage = lazy(() => import("./pages/PrivacyPolicyPage"));
-const TermsOfServicePage = lazy(() => import("./pages/TermsOfServicePage"));
-const RefundPolicyPage = lazy(() => import("./pages/RefundPolicyPage"));
+const PrivacyPolicyPage = publicPage("/privacy-policy", () => import("./pages/PrivacyPolicyPage"));
+const TermsOfServicePage = publicPage("/terms-of-service", () => import("./pages/TermsOfServicePage"));
+const RefundPolicyPage = publicPage("/refund-policy", () => import("./pages/RefundPolicyPage"));
 const NotFound = lazy(() => import("./pages/NotFound"));
-import { PlatformAdminLayout } from "@/components/layout/PlatformAdminLayout";
+const PlatformAdminLayout = lazy(() => import("@/components/layout/PlatformAdminLayout").then(m => ({ default: m.PlatformAdminLayout })));
 
 const queryClient = new QueryClient();
 

@@ -13,13 +13,12 @@ import {
   Gift, Crown, Bell, Target, MessageSquare, Clock,
   Plus, Minus, Bot, Rocket, CreditCard,
 } from "lucide-react";
-import logoImg from "@/assets/logo.png";
 import { PublicHeader } from "@/components/public/PublicHeader";
 import { PublicFooter } from "@/components/public/PublicFooter";
 import { HeroDashboardMockup } from "@/components/public/HeroDashboardMockup";
 import { BookDemoDialog } from "@/components/public/BookDemoDialog";
 import { LandingInteractiveShowcase } from "@/components/public/LandingInteractiveShowcase";
-import { AIChatWidget } from "@/components/public/AIChatWidget";
+import { PublicChat as AIChatWidget } from "@/components/public/PublicChat";
 import { SocialMediaLinks } from "@/components/shared/SocialMediaLinks";
 import { usePlatformSocials, formatSocialUrl } from "@/hooks/use-platform-socials";
 import { useToast } from "@/hooks/use-toast";
@@ -236,7 +235,7 @@ const features = [
 export default function LandingPage() {
   const { session, loading } = useAuth();
   const navigate = useNavigate();
-  const [lang, setLang] = useState<Lang>(() => (localStorage.getItem("satah-lang") as Lang) || "en");
+  const [lang, setLang] = useState<Lang>(() => (typeof window !== "undefined" && localStorage.getItem("satah-lang") as Lang) || "en");
     const [customReviews, setCustomReviews] = useState<any[] | null>(null);
   const [isDemoDialogOpen, setIsDemoDialogOpen] = useState(false);
   const { toast } = useToast();
@@ -269,7 +268,7 @@ export default function LandingPage() {
       }, []);
 
   return (
-    <div className="min-h-screen bg-slate-50 font-sans selection:bg-primary/30 selection:text-navy">
+    <div className="public-landing min-h-screen bg-slate-50 font-sans selection:bg-primary/30 selection:text-navy">
       {/* Nav */}
       <PublicHeader />
 

@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import logoImg from "@/assets/logo.png";
+import logoImg from "@/assets/public-brand.webp";
 import { usePlatformSocials, formatSocialUrl } from "@/hooks/use-platform-socials";
 import {
   Phone,
@@ -41,7 +41,7 @@ export function PublicFooter() {
             {/* Column 1: Brand Logo, Trust Box & Social Links (3 cols) */}
             <div className="lg:col-span-3 flex flex-col items-start">
               <Link to="/" className="inline-block p-2.5 px-3.5 bg-white rounded-xl shadow-md mb-5 hover:opacity-95 transition-opacity">
-                <img src={logoImg} alt="Aassay Biz" className="h-8 w-auto object-contain" />
+                <img src={logoImg} width={3718} height={897} loading="lazy" alt="Aassay Biz" className="h-8 w-auto object-contain" />
               </Link>
 
               {/* Trust & Security Badge Card */}

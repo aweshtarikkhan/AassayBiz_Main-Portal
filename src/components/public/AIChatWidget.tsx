@@ -5,7 +5,7 @@ import { Input } from "@/components/ui/input";
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { chatbotKnowledgeBase } from "@/lib/chatbot-knowledge";
 import { usePlatformSocials } from "@/hooks/use-platform-socials";
-import ReactMarkdown from "react-markdown";
+const ReactMarkdown = React.lazy(() => import("react-markdown"));
 
 // Initialize Gemini
 // Note: Read securely from environment variable VITE_GEMINI_API_KEY with encoded fallback
@@ -20,24 +20,14 @@ type Message = {
   content: string;
 };
 
-export const ConciergeAvatar = ({ size = 20, color = "#e77817", faceColor = "#ffffff" }: { size?: number; color?: string; faceColor?: string }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-    <circle cx="12" cy="10" r="4.5" fill={faceColor} />
-    <path d="M4 11C4 6.58 7.58 3 12 3C16.42 3 20 6.58 20 11V13" stroke={color} strokeWidth="2.2" strokeLinecap="round"/>
-    <rect x="3" y="10" width="2.5" height="4.5" rx="1.25" fill={color}/>
-    <rect x="18.5" y="10" width="2.5" height="4.5" rx="1.25" fill={color}/>
-    <path d="M19 13V15C19 16.5 17.5 17.5 15.5 17.5H14.5" stroke={color} strokeWidth="2" strokeLinecap="round"/>
-    <circle cx="14" cy="17.5" r="1.5" fill={color}/>
-    <path d="M6.5 19.5C6.5 17 8.8 16 12 16C15.2 16 17.5 17 17.5 19.5" fill={faceColor} opacity="0.9"/>
-  </svg>
-);
-
-export const AIChatWidget = () => {
+import { ChatButton, ConciergeAvatar } from "./ChatButton";
+export { ConciergeAvatar };
+export const AIChatWidget = ({initialOpen = false}: {initialOpen?: boolean}) => {
   const { socials } = usePlatformSocials();
   const displayPhone = socials?.phone || "+91 7806025875";
   const displayEmail = "support@aassaybiz.com";
 
-  const [isOpen, setIsOpen] = useState(false);
+  const [isOpen, setIsOpen] = useState(initialOpen);
   const [isMinimized, setIsMinimized] = useState(false);
   const [messages, setMessages] = useState<Message[]>([
     {
@@ -62,7 +52,7 @@ export const AIChatWidget = () => {
   }, [messages, isOpen, isMinimized, isLoading]);
 
   useEffect(() => {
-    if (apiKey && !chatSession) {
+    if (isOpen && apiKey && !chatSession) {
       try {
         const genAI = new GoogleGenerativeAI(apiKey);
         const model = genAI.getGenerativeModel({
@@ -81,7 +71,7 @@ export const AIChatWidget = () => {
         console.error("Failed to initialize Gemini", err);
       }
     }
-  }, [apiKey, dynamicSystemInstruction]);
+  }, [apiKey, dynamicSystemInstruction, isOpen, chatSession]);
 
   const isContactInquiry = (text: string) => {
     return /(contact|phone|mobile|number|call|email|mail|helpline|whatsapp|sampark|support|address|reach|office)/i.test(text);
@@ -172,29 +162,7 @@ export const AIChatWidget = () => {
     }
   };
 
-  if (!isOpen) {
-    return (
-      <div className="fixed bottom-5 right-5 z-50 flex items-center gap-2 select-none">
-        <button
-          onClick={() => setIsOpen(true)}
-          className="relative group flex items-center justify-center w-12 h-12 rounded-full bg-gradient-to-tr from-[#1a0e4f] via-[#28166f] to-[#1e1b4b] hover:from-[#1a0e4f] hover:to-[#28166f] shadow-xl hover:shadow-2xl hover:scale-105 active:scale-95 transition-all duration-300 border-2 border-[#e77817] cursor-pointer"
-          title="AssayBiz AI Assistant"
-          aria-label="Open AI Chatbot"
-        >
-          <div className="relative flex items-center justify-center">
-            <ConciergeAvatar size={24} color="#e77817" faceColor="#ffffff" />
-            <Sparkles className="w-2.5 h-2.5 text-[#e77817] absolute -top-1.5 -right-1.5 animate-pulse" />
-          </div>
-
-          {/* Delicate Live Online Ping Indicator */}
-          <span className="absolute top-0 right-0 flex h-2.5 w-2.5">
-            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-            <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500 border border-white dark:border-slate-900"></span>
-          </span>
-        </button>
-      </div>
-    );
-  }
+  if (!isOpen) return <ChatButton open={() => setIsOpen(true)} />;
 
   return (
     <div className={`fixed right-6 bottom-6 w-80 sm:w-[24rem] bg-white dark:bg-gray-900 shadow-2xl rounded-2xl overflow-hidden flex flex-col z-50 border border-gray-200 dark:border-gray-800 transition-all duration-300 ease-in-out ${isMinimized ? 'h-14' : 'h-[500px] max-h-[80vh]'}`}>
@@ -254,7 +222,7 @@ export const AIChatWidget = () => {
                     : "bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-200 shadow-xs border border-gray-100 dark:border-gray-700 rounded-tl-none"
                 }`}>
                   <div className="prose prose-sm dark:prose-invert max-w-none break-words prose-p:leading-relaxed prose-pre:bg-gray-100 prose-pre:text-gray-800 dark:prose-pre:bg-gray-800 dark:prose-pre:text-gray-200">
-                    <ReactMarkdown>{msg.content}</ReactMarkdown>
+                    <React.Suspense fallback={msg.content}><ReactMarkdown>{msg.content}</ReactMarkdown></React.Suspense>
                   </div>
                 </div>
               </div>

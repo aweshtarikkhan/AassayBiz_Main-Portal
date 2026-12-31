@@ -16,7 +16,7 @@ import { usePlatformPricing } from "@/lib/platform-pricing";
 import { PublicHeader } from "@/components/public/PublicHeader";
 import { PublicFooter } from "@/components/public/PublicFooter";
 import { BookDemoDialog } from "@/components/public/BookDemoDialog";
-import { AIChatWidget } from "@/components/public/AIChatWidget";
+import { PublicChat as AIChatWidget } from "@/components/public/PublicChat";
 import { useToast } from "@/hooks/use-toast";
 import { PlanAddonsModal, AddonPlanType, PlanAddonsValues } from "@/components/shared/PlanAddonsModal";
 
@@ -25,7 +25,7 @@ type Lang = "en" | "hi";
 export default function PricingPage() {
   const { session } = useAuth();
   const navigate = useNavigate();
-  const [lang, setLang] = useState<Lang>(() => (localStorage.getItem("satah-lang") as Lang) || "en");
+  const [lang, setLang] = useState<Lang>(() => (typeof window !== "undefined" && localStorage.getItem("satah-lang") as Lang) || "en");
   const [allowFreePlan, setAllowFreePlan] = useState(true);
   const [dbPlans, setDbPlans] = useState<any[]>([]);
   const [selectedPlans, setSelectedPlans] = useState<string[]>([]);

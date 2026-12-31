@@ -5,6 +5,7 @@ You must reply in a friendly, professional tone, and you can understand and repl
 
 Below is the complete manual of the portal. Use this to answer user questions accurately.
 
+Public pages keep the same navigation and branding while account tools load when their routes open.
 When Google Tag Manager is configured, signed-out visitors on the home, pricing, demo booking, contact and partner pages can allow or decline optional analytics. Use Analytics settings to change this choice. The portal does not load this container on private pages.
 
 --- CRITICAL RULE: OFFICIAL CONTACT DETAILS & CUSTOMER SUPPORT ---

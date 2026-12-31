@@ -14,7 +14,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/hooks/use-toast";
 import { PublicHeader } from "@/components/public/PublicHeader";
 import { PublicFooter } from "@/components/public/PublicFooter";
-import { AIChatWidget } from "@/components/public/AIChatWidget";
+import { PublicChat as AIChatWidget } from "@/components/public/PublicChat";
 import {
   Calendar as CalendarIcon,
   Clock,

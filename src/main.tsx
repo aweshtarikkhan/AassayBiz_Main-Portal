@@ -1,11 +1,17 @@
 import React from "react";
-import { createRoot } from "react-dom/client";
+import { createRoot, hydrateRoot } from "react-dom/client";
 import { ThemeProvider } from "next-themes";
 import { HelmetProvider } from "react-helmet-async";
-import App from "./App.tsx";
+import App, { preparePublicPage } from "./App.tsx";
 import "./index.css";
 import { cleanupStaleServiceWorkers, setupWebAppManifest } from "./lib/service-worker-cleanup";
 
+document.querySelectorAll<HTMLLinkElement>("link[data-full-css]").forEach(link => {
+  link.media = "all";
+  const ready = () => document.querySelector("style[data-public-css]")?.remove();
+  if (link.sheet) ready();
+  else link.addEventListener("load", ready, { once: true });
+});
 cleanupStaleServiceWorkers();
 setupWebAppManifest();
 
@@ -182,7 +188,8 @@ class ErrorBoundary extends React.Component<{ children: React.ReactNode }, { has
   }
 }
 
-createRoot(document.getElementById("root")!).render(
+const root = document.getElementById("root")!;
+const app = (
   <HelmetProvider>
     <ThemeProvider attribute="class" defaultTheme="light" forcedTheme="light" enableSystem={false}>
       <ErrorBoundary>
@@ -191,3 +198,20 @@ createRoot(document.getElementById("root")!).render(
     </ThemeProvider>
   </HelmetProvider>
 );
+
+const mount = () => createRoot(root).render(app);
+if (root.dataset.prerendered) {
+  // On a failed preload, let the existing lazy route and error boundary retry.
+  preparePublicPage(location.pathname).then(() => {
+    // User-specific language or saved settings can differ from the public snapshot.
+    let personalized;
+    try {
+      personalized = localStorage.getItem("satah-lang") === "hi" ||
+      localStorage.getItem("assaybiz_platform_socials") || location.hash || location.search;
+    } catch { personalized = true; }
+    if (personalized) mount();
+    else hydrateRoot(root, app);
+  }, mount);
+} else {
+  mount();
+}

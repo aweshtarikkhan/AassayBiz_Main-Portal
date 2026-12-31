@@ -12,13 +12,15 @@ for(const p of paths.slice(1))lines.push("rewrite ^"+p+"/$ https://aassaybiz.com
 lines.push("if ($host = www.aassaybiz.com) {","    rewrite ^(/(?:"+paths.slice(1).map(p=>p.slice(1)).join("|")+")?)$ https://aassaybiz.com$1 permanent;","}");
 for(const p of paths){
  const html="search-"+(p.slice(1).replaceAll("/","-")||"home")+".html";
- lines.push("rewrite ^"+p+"$ /"+html+" last;","location = /"+html+" {","    internal;","    root /var/www/aassaybiz/dist;","    expires -1;","}");
+ lines.push("rewrite ^"+p+"$ /"+html+" last;","location = /"+html+" {","    internal;","    root /var/www/aassaybiz/dist;","    expires -1;","    include /etc/nginx/conf.d/security_headers.conf;",'    add_header Link "<https://api.aassaybiz.com>; rel=preconnect; crossorigin";',"}");
 }
 const other=[...new Set(app.filter(p=>!paths.includes(p)).map(decodeURIComponent))];
 if(other.some(p=>!/^\/[a-zA-Z0-9_ :/-]+$/.test(p)))throw Error("Review new route patterns");
 lines.push("location = /app-noindex.html { internal; root /var/www/aassaybiz/dist; expires -1; }");
 const fallback=["# Include INSIDE the existing frontend location / in place of its SPA try_files.",
 "# Keep more specific API, assets, proxy and authentication locations intact."];
+// Already canonical URLs are handled by the public server-level rewrites.
+for (const p of paths.slice(1)) fallback.push("rewrite (?i)^"+p+"/?$ https://aassaybiz.com"+p+" permanent;");
 for(const p of other){
  const route=p.replaceAll(" ","[\\x20]").replace(/:\w+/g,"[^/]+");
  const publicFeature=["/hr","/hrms","/crm","/marketing","/promotion","/brochure","/pamphlet","/launch-posts"].includes(p);
