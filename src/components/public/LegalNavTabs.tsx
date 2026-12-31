@@ -8,13 +8,13 @@ export function LegalNavTabs() {
   const tabs = [
     {
       label: "Privacy Policy",
-      href: "/privacy-policy",
+      href: "/privacy",
       aliases: ["/privacy", "/privacy-policy"],
       icon: ShieldCheck,
     },
     {
       label: "Terms of Service",
-      href: "/terms-of-service",
+      href: "/terms",
       aliases: ["/terms", "/terms-of-service", "/terms-conditions"],
       icon: FileText,
     },

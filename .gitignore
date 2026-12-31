@@ -32,6 +32,7 @@ backend/node_modules
 *.cjs
 *.py
 *.mjs
+!seo-routes.mjs
 test_*
 test.*
 all_dollars.txt

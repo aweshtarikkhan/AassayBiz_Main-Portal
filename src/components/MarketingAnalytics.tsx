@@ -58,6 +58,20 @@ export function MarketingAnalytics({ children }: { children: ReactNode }) {
     }
   }, [allowed, reset, pathname, id]);
 
+  useEffect(() => {
+    if (!allowed || reset || id !== "GTM-TQJ9TMR5") return;
+    function trackDemo() {
+      const layer = (window as Window & { dataLayer?: unknown[] }).dataLayer;
+      function gtag(...args: unknown[]) {
+        // eslint-disable-next-line prefer-rest-params -- Google tag reads the Arguments object.
+        if (args.length) layer?.push(arguments);
+      }
+      gtag("event", "generate_lead", { send_to: "G-2TH29C06FV", method: "demo_request" });
+    }
+    window.addEventListener("aassay:demo-saved", trackDemo);
+    return () => window.removeEventListener("aassay:demo-saved", trackDemo);
+  }, [allowed, reset, id]);
+
   function decide(value: string) {
     try { localStorage.setItem(key, value); } catch { /* In-memory choice only. */ }
     setChoice(value);

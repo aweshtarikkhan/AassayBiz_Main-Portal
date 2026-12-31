@@ -1,3 +1,4 @@
+import { searchSchema } from "./src/lib/search-schema";
 import type { Plugin } from "vite";
 import { pages } from "./src/lib/public-search";
 
@@ -14,18 +15,19 @@ export function publicHtml(): Plugin {
       if (index?.type !== "asset" || typeof index.source !== "string") {
         this.error("Missing Vite HTML entry");
       }
+      this.emitFile({type:"asset",fileName:"app-noindex.html",source:index.source.replace('name="robots" content="index,follow"', 'name="robots" content="noindex,nofollow"')});
       for (const [path, [label, description]] of pages) {
         const url = "https://aassaybiz.com" + path;
         const title = escapeHtml(label.includes("Aassay Biz") ? label : label + " | Aassay Biz");
         const desc = escapeHtml(description);
+        const schema=JSON.stringify(searchSchema(path,label,description)).replaceAll("<","\\u003c");
         const source = index.source
           .replace(/<title>.*?<\/title>/, "<title>" + title + "</title>")
           .replace(/((?:property|name)="(?:og:title|twitter:title)" content=")[^"]+"/g, '$1' + title + '"')
           .replace(/((?:property|name)="(?:description|og:description|twitter:description)" content=")[^"]+"/g, '$1' + desc + '"')
           .replace(/property="og:url" content="[^"]+"/, 'property="og:url" content="' + url + '"')
-          .replace("</head>", '<link data-rh="true" rel="canonical" href="' + url + '" />\n</head>')
-          .replace('<div id="root"></div>', '<div id="root"><main><h1>' + escapeHtml(label) + '</h1><p>' + desc + '</p><nav><a href="/">Aassay Biz</a> &middot; <a href="/pricing">Compare plans</a> &middot; <a href="/book-demo">Book a demo</a></nav></main></div>');
-        this.emitFile({type: "asset", fileName: "search-" + (path.slice(1) || "home") + ".html", source});
+          .replace("</head>", '<script data-rh="true" type="application/ld+json">' + schema + '</script><link data-rh="true" rel="canonical" href="' + url + '" />\n</head>');
+        this.emitFile({type: "asset", fileName: "search-" + (path.slice(1).replaceAll("/", "-") || "home") + ".html", source});
       }
     },
   };

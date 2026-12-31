@@ -246,6 +246,7 @@ export function BookDemoDialog({ open, onOpenChange }: BookDemoDialogProps) {
 
       if (error) throw error;
 
+      window.dispatchEvent(new Event("aassay:demo-saved"));
       setSubmitted(true);
       toast({
         title: "Demo Request Submitted!",

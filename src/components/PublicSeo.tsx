@@ -5,11 +5,15 @@ import { SEO } from "@/components/shared/SEO";
 import { pages } from "@/lib/public-search";
 const aliases = new Map([["/contact-us", "/contact"], ["/partner-with-us", "/partner"]]);
 const policies = new Set(["/privacy", "/privacy-policy", "/terms", "/terms-of-service", "/terms-conditions", "/refund", "/refund-policy", "/cancellation-refund", "/cancellation-policy"]);
-const website = { "@context": "https://schema.org", "@type": "WebSite", name: "Aassay Biz", publisher: { "@type": "Organization", name: "Aassay Biz", url: "https://aassaybiz.com/" }, url: "https://aassaybiz.com/" };
+import { searchSchema } from "@/lib/search-schema";
 
 export function PublicSeo() {
   const route = useLocation().pathname.toLowerCase().replace(/\/+$/, "") || "/";
-  if (policies.has(route)) return null;
+  if (policies.has(route)) {
+    const policy = route.startsWith("/privacy") ? "/privacy-policy" : route.startsWith("/terms") ? "/terms-of-service" : "/refund-policy";
+    const [title, desc] = pages.get(policy)!;
+    return <Helmet><script type="application/ld+json">{JSON.stringify(searchSchema(policy,title,desc))}</script></Helmet>;
+  }
   const path = aliases.get(route) ?? route;
   const page = pages.get(path);
   if (!page) {
@@ -20,5 +24,5 @@ export function PublicSeo() {
     </Helmet>;
   }
   return <SEO title={page[0]} description={page[1]} path={path}
-    image="https://aassaybiz.com/og-image.jpg" jsonLd={path === "/" ? website : undefined} />;
+    image="https://aassaybiz.com/og-image.jpg" jsonLd={searchSchema(path,page[0],page[1])} />;
 }

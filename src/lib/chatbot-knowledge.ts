@@ -5,7 +5,6 @@ You must reply in a friendly, professional tone, and you can understand and repl
 
 Below is the complete manual of the portal. Use this to answer user questions accurately.
 
-The homepage links to Compare plans at /pricing. Find partner information at /partner and legal policies at /privacy-policy, /terms-of-service and /refund-policy.
 When Google Tag Manager is configured, signed-out visitors on the home, pricing, demo booking, contact and partner pages can allow or decline optional analytics. Use Analytics settings to change this choice. The portal does not load this container on private pages.
 
 --- CRITICAL RULE: OFFICIAL CONTACT DETAILS & CUSTOMER SUPPORT ---

@@ -14,6 +14,8 @@ it("excludes the dashboard and loads one container only after opt-in", () => {
   path = "/";
   rerender(<MarketingAnalytics>Home</MarketingAnalytics>);
   fireEvent.click(screen.getByText("Decline"));
+  window.dispatchEvent(new Event("aassay:demo-saved"));
+  expect(window).not.toHaveProperty("dataLayer");
   expect(scripts()).toHaveLength(0);
   fireEvent.click(screen.getByText("Analytics settings"));
   fireEvent.click(screen.getByText("Allow analytics"));
@@ -24,4 +26,7 @@ it("excludes the dashboard and loads one container only after opt-in", () => {
   expect(window).toHaveProperty("dataLayer.2.1", "page_view");
   expect(window).toHaveProperty("dataLayer.2.2.send_to", "G-2TH29C06FV");
   expect(window).toHaveProperty("dataLayer.3.page_path", "/pricing");
+  window.dispatchEvent(new Event("aassay:demo-saved"));
+  expect(window).toHaveProperty("dataLayer.4.1", "generate_lead");
+
 });

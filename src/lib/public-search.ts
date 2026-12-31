@@ -1,4 +1,4 @@
-export const pages = new Map([
+export const pages = new Map<string,string[]>([
   ["/", ["GST Billing & Accounting Software in India", "Create GST invoices, manage inventory and track payments with Aassay Biz. Compare plans or book a demo for your business in India."]],
   ["/pricing", ["Plans & Pricing for GST Billing Software", "Compare Aassay Biz plans and features for invoicing, accounting and inventory management. Choose a plan for your business."]],
   ["/contact", ["Contact Aassay Biz", "Get in touch with Aassay Biz for product questions, billing help or support with your account."]],
