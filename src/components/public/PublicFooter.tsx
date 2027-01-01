@@ -1,4 +1,5 @@
 import { Link } from "react-router-dom";
+import { CookiePreferencesButton } from "@/components/MarketingAnalytics";
 import logoImg from "@/assets/public-brand.webp";
 import { usePlatformSocials, formatSocialUrl } from "@/hooks/use-platform-socials";
 import {
@@ -20,6 +21,8 @@ import {
   Linkedin,
 } from "lucide-react";
 import { AassayBizBrand } from "@/components/shared/AassayBizBrand";
+
+const policyButtonClass = "px-3.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/15 text-slate-300 hover:text-white border border-white/10 hover:border-[#e77817]/50 text-xs font-medium transition-all whitespace-nowrap";
 
 export function PublicFooter() {
   const { socials } = usePlatformSocials();
@@ -115,31 +118,31 @@ export function PublicFooter() {
               </div>
               <ul className="space-y-3.5 text-sm text-slate-300 flex flex-col items-start">
                 <li>
-                  <a href="/#features" className="group inline-flex items-center gap-2 hover:text-[#ff9438] transition-colors py-0.5">
+                  <a href="/gst-billing-software" className="group inline-flex items-center gap-2 hover:text-[#ff9438] transition-colors py-0.5">
                     <span>GST Invoicing & E-Way Bill</span>
                     <ChevronRight className="w-4 h-4 text-[#ff9438]/70 group-hover:text-[#ff9438] group-hover:translate-x-1 transition-all shrink-0" />
                   </a>
                 </li>
                 <li>
-                  <a href="/#features" className="group inline-flex items-center gap-2 hover:text-[#ff9438] transition-colors py-0.5">
+                  <a href="/accounting-software" className="group inline-flex items-center gap-2 hover:text-[#ff9438] transition-colors py-0.5">
                     <span>Business Accounting & Ledger</span>
                     <ChevronRight className="w-4 h-4 text-[#ff9438]/70 group-hover:text-[#ff9438] group-hover:translate-x-1 transition-all shrink-0" />
                   </a>
                 </li>
                 <li>
-                  <a href="/#features" className="group inline-flex items-center gap-2 hover:text-[#ff9438] transition-colors py-0.5">
+                  <a href="/inventory-management-software" className="group inline-flex items-center gap-2 hover:text-[#ff9438] transition-colors py-0.5">
                     <span>Multi-Warehouse Inventory</span>
                     <ChevronRight className="w-4 h-4 text-[#ff9438]/70 group-hover:text-[#ff9438] group-hover:translate-x-1 transition-all shrink-0" />
                   </a>
                 </li>
                 <li>
-                  <a href="/#features" className="group inline-flex items-center gap-2 hover:text-[#ff9438] transition-colors py-0.5">
+                  <a href="/hrms-software" className="group inline-flex items-center gap-2 hover:text-[#ff9438] transition-colors py-0.5">
                     <span>Business HR & Staff Attendance</span>
                     <ChevronRight className="w-4 h-4 text-[#ff9438]/70 group-hover:text-[#ff9438] group-hover:translate-x-1 transition-all shrink-0" />
                   </a>
                 </li>
                 <li>
-                  <a href="/#features" className="group inline-flex items-center gap-2 hover:text-[#ff9438] transition-colors py-0.5">
+                  <a href="/crm-software" className="group inline-flex items-center gap-2 hover:text-[#ff9438] transition-colors py-0.5">
                     <span>Business CRM & Lead Pipeline</span>
                     <ChevronRight className="w-4 h-4 text-[#ff9438]/70 group-hover:text-[#ff9438] group-hover:translate-x-1 transition-all shrink-0" />
                   </a>
@@ -163,6 +166,12 @@ export function PublicFooter() {
                 <li>
                   <a href="/#features" className="group inline-flex items-center gap-2 hover:text-[#ff9438] transition-colors py-0.5">
                     <span>Features</span>
+                    <ChevronRight className="w-4 h-4 text-[#ff9438]/70 group-hover:text-[#ff9438] group-hover:translate-x-1 transition-all shrink-0" />
+                  </a>
+                </li>
+                <li>
+                  <a href="/resources" className="group inline-flex items-center gap-2 hover:text-[#ff9438] transition-colors py-0.5">
+                    <span>Resources &amp; Free Tools</span>
                     <ChevronRight className="w-4 h-4 text-[#ff9438]/70 group-hover:text-[#ff9438] group-hover:translate-x-1 transition-all shrink-0" />
                   </a>
                 </li>
@@ -286,15 +295,16 @@ export function PublicFooter() {
               <span>&copy; 2026 Emerging Thoughts Pvt. Ltd. | CIN - U72300MP2025PTC074472</span>
             </p>
             <div className="flex flex-wrap lg:flex-nowrap items-center justify-center gap-2 sm:gap-2.5">
+              <CookiePreferencesButton className={policyButtonClass} />
               <Link 
                 to="/privacy-policy"
-                className="px-3.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/15 text-slate-300 hover:text-white border border-white/10 hover:border-[#e77817]/50 text-xs font-medium transition-all whitespace-nowrap"
+                className={policyButtonClass}
               >
                 Privacy Policy
               </Link>
               <Link 
                 to="/terms-of-service"
-                className="px-3.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/15 text-slate-300 hover:text-white border border-white/10 hover:border-[#e77817]/50 text-xs font-medium transition-all whitespace-nowrap"
+                className={policyButtonClass}
               >
                 Terms of Service
               </Link>

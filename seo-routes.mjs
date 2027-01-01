@@ -2,7 +2,13 @@
 import {readFileSync,writeFileSync} from "node:fs";
 const read=f=>readFileSync(f,"utf8");
 const paths=[...read("src/lib/public-search.ts").matchAll(/^\s*\["(\/[^"]*)",\s*\[/gm)].map(m=>m[1]);
+const {resources}=await import("./src/lib/resources.ts");
+const resourcePaths=resources.map(([url])=>url);
+if(resourcePaths.some(p=>!/^\/[a-z0-9-]+(?:\/[a-z0-9-]+)?$/.test(p))) throw Error("Invalid resource URL");
+paths.push(...resourcePaths);
 const app=[...read("src/App.tsx").matchAll(/\bpath="(\/[^"]*)"/g)].map(m=>m[1]);
+if(resourcePaths.some(p=>app.includes(p))) throw Error("Existing route conflict");
+app.push(...resourcePaths);
 if(!paths.includes("/")||new Set(paths).size!==paths.length||paths.some(url=>!app.includes(url))||app.length<100) throw Error("Check route list before generating");
 const xml='<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'+paths.map(p=>'  <url><loc>https://aassaybiz.com'+p+'</loc></url>').join("\n")+"\n</urlset>\n";
 const file="aassay-public-seo.conf";

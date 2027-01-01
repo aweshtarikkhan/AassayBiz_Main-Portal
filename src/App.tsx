@@ -156,6 +156,10 @@ const MarketingFeaturesPage = lazy(() => import("./pages/MarketingFeaturesPage")
 const PrivacyPolicyPage = publicPage("/privacy-policy", () => import("./pages/PrivacyPolicyPage"));
 const TermsOfServicePage = publicPage("/terms-of-service", () => import("./pages/TermsOfServicePage"));
 const RefundPolicyPage = publicPage("/refund-policy", () => import("./pages/RefundPolicyPage"));
+import { resources } from "./lib/resources";
+const resourceRoutes = resources.map(([path]) => ({
+  path, Page: publicPage(path, path === "/gst-billing-software" ? () => import("./pages/GstBillingPage") : () => import("./pages/ResourcePage"))
+}));
 const NotFound = lazy(() => import("./pages/NotFound"));
 const PlatformAdminLayout = lazy(() => import("@/components/layout/PlatformAdminLayout").then(m => ({ default: m.PlatformAdminLayout })));
 
@@ -215,6 +219,7 @@ const App = () => (
           <Suspense fallback={<div className="flex h-screen w-screen items-center justify-center"><div className="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-indigo-500"></div></div>}>
           <Routes>
             {/* Public routes */}
+            {resourceRoutes.map(({path,Page}) => <Route key={path} path={path} element={<Page />} />)}
             <Route path="/login" element={<LoginPage />} />
             <Route path="/register" element={<RegisterPage />} />
             <Route path="/forgot-password" element={<ForgotPasswordPage />} />

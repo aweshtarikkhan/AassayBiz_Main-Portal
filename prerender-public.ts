@@ -1,4 +1,5 @@
 import { createServer } from "vite";
+import { resources } from "./src/lib/resources";
 import path from "node:path";
 
 // Render the same signed-out React components at build time. No network,
@@ -30,6 +31,7 @@ export async function renderPublicPages(logo: string) {
     const { render } = await server.ssrLoadModule("/render-public.tsx");
     const views = new Map<string,string>();
     for (const [route,name] of Object.entries({
+      ...Object.fromEntries(resources.map(([path]) => [path, path === "/gst-billing-software" ? "GstBillingPage" : "ResourcePage"])),
       "/contact":"ContactUsPage", "/partner":"PartnerWithUsPage", "/book-demo":"BookDemoPage",
       "/":"LandingPage", "/pricing":"PricingPage",
       "/privacy-policy":"PrivacyPolicyPage", "/refund-policy":"RefundPolicyPage",

@@ -1,12 +1,26 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { useLocation } from "react-router-dom";
 import { useAuth } from "@/lib/auth";
 
-const pages = new Set(["/", "/pricing", "/book-demo", "/contact", "/contact-us", "/partner", "/partner-with-us"]);
+import { resources, documents } from "@/lib/resources";
+// Exclude document editors so invoice and customer inputs stay outside GTM.
+const pages = new Set([...resources.map(([url])=>url).filter(url=>!documents[url.slice(1)]),"/", "/pricing", "/book-demo", "/contact", "/contact-us", "/partner", "/partner-with-us"]);
 const key = "aassay.analytics.v1";
+const OpenPreferences = createContext<(() => void) | null>(null);
+
+export function CookiePreferencesButton({ className }: { className?: string }) {
+  const open = useContext(OpenPreferences);
+  if (!open) return null;
+  return (
+    <button type="button" onClick={open} className={className}>
+      Cookie preferences
+    </button>
+  );
+}
+
 // Only accept campaign tokens on public routes. Never forward arbitrary query strings.
 export function marketingUrl(search = "", hash = "") {
-  if (hash && !["#features", "#pricing", "#faq"].includes(hash)) return false;
+  if (hash && !["#features", "#pricing", "#faq", "#software", "#tools"].includes(hash)) return false;
   const params = new URLSearchParams(search);
   for (const [key, value] of params) {
     if (!/^(utm_(source|medium|campaign|content|term|id)|gclid|gbraid|wbraid|fbclid|msclkid)$/.test(key)
@@ -122,23 +136,24 @@ export function MarketingAnalytics({ children }: { children: ReactNode }) {
     };
   }, [allowed, reset, id, pathname]);
 
-  function decide(value: string) {
+  function decide(value: "allow" | "deny") {
     try { localStorage.setItem(key, value); } catch { /* In-memory choice only. */ }
     setChoice(value);
     setEditing(false);
   }
 
   if (reset) return null;
-  return <>
+  const hasChoice = choice === "allow" || choice === "deny";
+  return <OpenPreferences.Provider value={eligible && hasChoice ? () => setEditing(true) : null}>
     {children}
-    {eligible && <aside aria-label="Analytics settings" className="fixed bottom-4 left-4 z-50 max-w-[min(22rem,90vw)] rounded-xl bg-white p-3 text-sm text-slate-900 shadow-lg">
-      {editing || !choice ? <>
+    {eligible && (editing || !hasChoice) && (
+      <aside aria-label="Analytics settings" className="fixed bottom-4 left-4 z-50 max-w-[min(22rem,90vw)] rounded-xl bg-white p-3 text-sm text-slate-900 shadow-lg print:hidden">
         <p className="mb-2">Allow optional analytics cookies to help us understand visits to our public pages?</p>
         <div className="flex gap-4">
-          <button className="font-semibold underline" onClick={() => decide("deny")}>Decline</button>
-          <button className="font-semibold underline" onClick={() => decide("allow")}>Allow analytics</button>
+          <button type="button" className="font-semibold underline" onClick={() => decide("deny")}>Decline</button>
+          <button type="button" className="font-semibold underline" onClick={() => decide("allow")}>Allow analytics</button>
         </div>
-      </> : <button onClick={() => setEditing(true)}>Analytics settings</button>}
-    </aside>}
-  </>;
+      </aside>
+    )}
+  </OpenPreferences.Provider>;
 }
